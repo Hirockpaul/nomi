@@ -17,10 +17,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"nomi/internal/api"
-	"nomi/internal/audit"
-	"nomi/internal/client"
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 // fakeGuest is the guest side of a terminal: it upper-cases input, records

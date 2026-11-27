@@ -16,7 +16,7 @@ import (
 	"crypto/tls"
 	"os"
 
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 // injectFor returns the injection rules that apply to host for this agent.

@@ -13,8 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"nomi/internal/audit"
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 // MaxTerminalsPerAgent bounds concurrent interactive terminals the daemon

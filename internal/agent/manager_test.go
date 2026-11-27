@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"nomi/internal/guest"
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 type fakeRT struct {

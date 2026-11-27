@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/audit"
 )
 
 func ev(at time.Time, actor, agent, action, result, detail string) audit.Event {

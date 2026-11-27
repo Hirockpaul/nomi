@@ -11,10 +11,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/client"
-	"nomi/internal/config"
-	"nomi/internal/doctor"
-	"nomi/internal/version"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/doctor"
+	"github.com/Hirockpaul/nomi/internal/version"
 )
 
 func main() {

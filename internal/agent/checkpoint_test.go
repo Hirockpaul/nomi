@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 // recRT is a fake runtime that records calls and keeps snapshots in memory.

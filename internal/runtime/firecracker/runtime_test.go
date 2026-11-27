@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/egress"
-	"nomi/internal/guest"
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/egress"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 const fakeFirecracker = `#!/bin/bash

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 func TestParseCPU(t *testing.T) {

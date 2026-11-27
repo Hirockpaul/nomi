@@ -16,9 +16,9 @@ import (
 	"strings"
 	"sync"
 
-	"nomi/internal/agent"
-	"nomi/internal/guest"
-	"nomi/internal/version"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/version"
 )
 
 // Backend is the agent computer the tools operate on.

@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	"nomi/internal/egress"
-	"nomi/internal/guest"
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/egress"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 // Runtime implements runtime.Runtime with Firecracker microVMs.

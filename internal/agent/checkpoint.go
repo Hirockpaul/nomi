@@ -11,8 +11,8 @@ import (
 	"sort"
 	"time"
 
-	"nomi/internal/runtime"
-	"nomi/internal/storage"
+	"github.com/Hirockpaul/nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/storage"
 )
 
 var checkpointRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)

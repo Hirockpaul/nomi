@@ -15,7 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 // Verdict is the outcome of evaluating an action.

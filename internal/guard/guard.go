@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/policy"
 )
 
 // Actor says who is making a request.

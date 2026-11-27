@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 // Config configures the runtime.

@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/client"
 
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 func printRecovery(w io.Writer, rk string) {

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/api"
-	"nomi/internal/audit"
-	"nomi/internal/metrics"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/metrics"
 )
 
 func getMonitor(t *testing.T, e *env, query string) (int, api.Monitor) {

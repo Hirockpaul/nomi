@@ -14,9 +14,9 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"nomi/internal/approval"
-	"nomi/internal/client"
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 func daemonErr(err error) error {

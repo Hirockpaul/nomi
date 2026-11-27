@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/client"
-	"nomi/internal/config"
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 // exitError makes main exit with a specific code without extra output.

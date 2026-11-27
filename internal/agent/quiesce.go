@@ -4,7 +4,7 @@ import (
 	"context"
 	"sort"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 // Quiesce freezes every running computer, calls fn, and unfreezes them again,

@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"nomi/internal/guest"
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 // maxSockPath is a safe limit for unix socket paths (sun_path is 108 bytes).

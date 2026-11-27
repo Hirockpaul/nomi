@@ -12,7 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 var termNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$`)

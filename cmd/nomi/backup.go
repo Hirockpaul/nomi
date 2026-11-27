@@ -14,11 +14,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/audit"
-	"nomi/internal/backup"
-	"nomi/internal/client"
-	"nomi/internal/config"
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/backup"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 // readBackupKey takes the backup key from a file or a hidden prompt, never from

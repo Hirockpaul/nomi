@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/auth"
 )
 
 type fakeAuthn struct {

@@ -15,14 +15,14 @@ import (
 	"syscall"
 	"time"
 
-	"nomi/internal/agent"
-	"nomi/internal/api"
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/auth"
-	"nomi/internal/backup"
-	"nomi/internal/guest"
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/backup"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 // ErrNotRunning means the daemon could not be reached.

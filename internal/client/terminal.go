@@ -11,7 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/api"
 )
 
 // Terminal is an open interactive session with an agent's computer.

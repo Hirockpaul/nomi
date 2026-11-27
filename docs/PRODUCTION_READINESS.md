@@ -29,8 +29,6 @@ Nothing here has had an independent security review.
 
 ## Not done: do these before calling it production
 
-1. **Module path.** Still `nomi`; rename (for example `github.com/Hirockpaul/nomi`)
-   before anyone imports it.
 2. **LICENSE and README.** Neither exists.
 3. **State is split** between Docker labels and files (no SQLite). A restore
    recreates computers from workspaces plus `agents.json`, by hand

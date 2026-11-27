@@ -11,8 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"nomi/internal/api"
-	"nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/auth"
 )
 
 const adminPass = "correct horse battery staple"

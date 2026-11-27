@@ -14,16 +14,16 @@ import (
 	"strconv"
 	"time"
 
-	"nomi/internal/agent"
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/auth"
-	"nomi/internal/backup"
-	"nomi/internal/guard"
-	"nomi/internal/metrics"
-	"nomi/internal/policy"
-	"nomi/internal/secrets"
-	"nomi/internal/version"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/backup"
+	"github.com/Hirockpaul/nomi/internal/guard"
+	"github.com/Hirockpaul/nomi/internal/metrics"
+	"github.com/Hirockpaul/nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/version"
 )
 
 // Health is returned by GET /api/v1/health.

@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/term"
 
-	"nomi/internal/client"
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 // A session file holds the administrator's session token. It is only a

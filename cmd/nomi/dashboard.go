@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 func newDashboardCmd(load func() (config.Config, error)) *cobra.Command {

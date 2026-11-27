@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 const (

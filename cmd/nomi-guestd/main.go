@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 const (

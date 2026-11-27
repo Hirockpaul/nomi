@@ -16,16 +16,16 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/agent"
-	"nomi/internal/api"
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/auth"
-	"nomi/internal/guard"
-	"nomi/internal/metrics"
-	"nomi/internal/policy"
-	"nomi/internal/runtime"
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/guard"
+	"github.com/Hirockpaul/nomi/internal/metrics"
+	"github.com/Hirockpaul/nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 type fakeRT struct {

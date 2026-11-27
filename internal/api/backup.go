@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"nomi/internal/audit"
-	"nomi/internal/backup"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/backup"
 )
 
 // BackupRequest is the body of POST /api/v1/backups.

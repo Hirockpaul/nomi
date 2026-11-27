@@ -19,7 +19,7 @@ import (
 	"sync"
 	"testing"
 
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 const secretValue = "s3cr3t-token-VALUE"

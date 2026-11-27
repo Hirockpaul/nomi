@@ -57,7 +57,7 @@ Decision history (user): the original single-Docker-computer API needed **no aut
 
 ## Commands
 
-Go is installed at `~/.local/go/bin` (on PATH via `~/.zshrc`). Module path is `nomi` (change before publishing).
+Go is installed at `~/.local/go/bin` (on PATH via `~/.zshrc`). Module path is `github.com/Hirockpaul/nomi`.
 
 ```bash
 go build -o bin/ ./cmd/nomi ./cmd/nomid

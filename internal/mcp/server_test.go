@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"nomi/internal/agent"
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 type fake struct{ lastExec guest.ExecRequest }

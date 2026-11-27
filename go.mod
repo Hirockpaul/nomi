@@ -1,4 +1,4 @@
-module nomi
+module github.com/Hirockpaul/nomi
 
 go 1.27.4
 

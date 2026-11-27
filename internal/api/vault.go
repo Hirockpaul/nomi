@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"nomi/internal/audit"
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 // Vault administration. All routes are administrator-only: an agent credential

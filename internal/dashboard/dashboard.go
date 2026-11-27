@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/auth"
 )
 
 //go:embed all:dist

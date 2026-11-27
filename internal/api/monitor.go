@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"nomi/internal/audit"
-	"nomi/internal/metrics"
-	"nomi/internal/version"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/metrics"
+	"github.com/Hirockpaul/nomi/internal/version"
 )
 
 // Windows the monitoring page may ask for, in seconds.

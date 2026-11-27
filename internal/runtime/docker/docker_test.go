@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 func TestCreateArgsAreHardened(t *testing.T) {

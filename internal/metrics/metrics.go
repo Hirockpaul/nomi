@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/runtime"
 )
 
 // Retention is how long samples are kept.

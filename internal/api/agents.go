@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"strings"
 
-	"nomi/internal/agent"
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/guest"
-	"nomi/internal/policy"
-	"nomi/internal/runtime"
-	"nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/secrets"
 )
 
 const maxBody = 1 << 20

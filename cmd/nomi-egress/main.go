@@ -10,7 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"nomi/internal/egress"
+	"github.com/Hirockpaul/nomi/internal/egress"
 )
 
 func main() {

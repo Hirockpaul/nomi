@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/agent"
-	"nomi/internal/client"
-	"nomi/internal/config"
-	"nomi/internal/mcp"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/mcp"
 )
 
 func newMCPCmd(load func() (config.Config, error)) *cobra.Command {

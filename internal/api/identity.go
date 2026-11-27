@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"nomi/internal/audit"
-	"nomi/internal/auth"
-	"nomi/internal/guard"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/auth"
+	"github.com/Hirockpaul/nomi/internal/guard"
 )
 
 // ActorHeader is honoured ONLY in legacy mode (no administrator passphrase

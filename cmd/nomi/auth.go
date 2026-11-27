@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/client"
-	"nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/config"
 )
 
 func newAuthCmds(load func() (config.Config, error)) []*cobra.Command {

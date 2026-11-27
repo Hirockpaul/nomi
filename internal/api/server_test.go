@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/api"
-	"nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/api"
+	"github.com/Hirockpaul/nomi/internal/client"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

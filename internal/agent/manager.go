@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"nomi/internal/egress"
-	"nomi/internal/guest"
-	"nomi/internal/policy"
-	"nomi/internal/runtime"
-	"nomi/internal/secrets"
-	"nomi/internal/storage"
+	"github.com/Hirockpaul/nomi/internal/egress"
+	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/runtime"
+	"github.com/Hirockpaul/nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/storage"
 )
 
 var (

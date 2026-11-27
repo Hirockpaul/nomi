@@ -3,9 +3,9 @@ package mcp
 import (
 	"context"
 
-	"nomi/internal/agent"
-	"nomi/internal/client"
-	"nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/agent"
+	"github.com/Hirockpaul/nomi/internal/client"
+	"github.com/Hirockpaul/nomi/internal/guest"
 )
 
 // ClientBackend binds a daemon client to one agent.

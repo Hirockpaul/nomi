@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"nomi/internal/approval"
-	"nomi/internal/audit"
-	"nomi/internal/policy"
+	"github.com/Hirockpaul/nomi/internal/approval"
+	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/policy"
 )
 
 func newGuard(t *testing.T) (*Guard, string) {
