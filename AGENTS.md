@@ -8,7 +8,7 @@ Guidance for AI coding agents working in this repository.
 
 Nomi is infrastructure, not an AI model.
 
-Status: **Milestones 1-6 done plus credential injection (CLI, daemon, Docker computer, guest agent, MCP server, checkpoint/rollback, policy/approvals/egress proxy/audit, web dashboard). Firecracker runtime works end to end (verified live on a real microVM; see `docs/FIRECRACKER.md` for results, bugs found and limits, notably expensive checkpoints). Interactive terminal (CLI) done.** Do not describe planned features as implemented.
+Status: **Milestones 1-6 done plus credential injection (CLI, daemon, Docker computer, guest agent, MCP server, checkpoint/rollback, policy/approvals/egress proxy/audit, web dashboard). Firecracker runtime works end to end (verified live on a real microVM; see `docs/FIRECRACKER.md` for results, bugs found and limits, notably expensive checkpoints). Interactive terminal (CLI) and web monitoring page done.** Do not describe planned features as implemented.
 
 ## Source documents
 
@@ -90,6 +90,8 @@ Implemented:
 
 - **Interactive terminal**: `nomi terminal <agent>` (humans only; needs a real TTY; exit code of the shell becomes nomi's exit code; Ctrl-C/resize/UTF-8 work). Path: CLI -> daemon WebSocket `GET /ws/v1/agents/{name}/terminal?cols&rows&term` on the unix socket (binary messages = terminal bytes, text JSON = `{"type":"resize"|"exit"}`; admin-only, refused for `X-Nomi-Actor: agent` and browser origins, all errors returned as plain HTTP before the upgrade; max 4 per agent) -> `Runtime.Stream` -> guest `POST /v1/pty` (HTTP Upgrade `nomi-stream`, then frames `[type:1][len:4][payload]`: data/resize/exit; max 8 per computer, bash on a PTY via `creack/pty` as the agent user in the workspace, same env as exec incl. proxy vars). Docker reaches it via `docker exec -i ... nomi-guestd stream pty <query>` (prints `OK`/`ERR <status> <msg>` then raw frames; no `-t`), Firecracker via the vsock connection. Closing the stream (or killing the user's `nomi`) hangs up the shell and its jobs. Each session is audited as `terminal` opened/closed with the duration; keystrokes/output are never recorded. The dashboard refuses `/ws/` (no browser shell). Code: `internal/guest/{frames,stream,pty}.go`, `internal/api/terminal.go`, `internal/client/terminal.go`, `cmd/nomi/terminal.go`.
 
+- **Monitoring page** (dashboard tab "Monitor", `#monitor`): window filter (15 min / 1 h / 6 h) above everything; KPI tiles (computers running, approvals waiting, blocked, host memory, disk free, audit chain); host CPU and memory lines; per-computer CPU and memory lines (a computer keeps its series color for as long as it exists; max 4 charted); stacked activity columns (agent / admin / network) and a Blocked column chart (status color + icon + label); per-computer table with memory meters; folded table of blocked actions and decisions. Every chart has a Table view, a crosshair/tooltip and arrow-key focus; refetch keeps the previous frame (opacity) instead of flashing. Backend: `internal/metrics` (5 s sampler of /proc host CPU/memory/load + disk of the data dir + `Runtime.Stats` per computer, 6 h in-memory ring, server-side downsampling to buckets), `GET /api/v1/monitor?window=900|3600|21600` (admin-only; on the dashboard route allowlist), `Runtime.Stats` (Docker: `docker stats --no-stream`; Firecracker: the VMM process's /proc CPU ticks and RSS). Audit-derived parts (activity buckets, notable events, totals) are cached 5 s, chain verification 60 s, per-computer disk 60 s. Colors: categorical slots 1-4 dark steps validated with the data-viz validator against the real card surface (#0a1022): worst adjacent CVD 8.4, normal vision 19.8, contrast >= 3:1; status colors always have an icon + label. Agent name `egress` is reserved (it is the proxy container's name).
+
 Known gaps / notes:
 - Files are text-only (UTF-8, 1 MiB). MCP is stdio only; no HTTP transport yet. The terminal is CLI-only by design (no browser terminal in the dashboard).
 - Browser tools act on the first page tab; no tab management, no pixel click/type tools yet (add `computer_action` if a provider loop needs it).
@@ -98,7 +100,7 @@ Known gaps / notes:
 - Chromium needs a few seconds after `start`; an immediate screenshot can be black.
 - Chromium runs with `--no-sandbox` (Docker dev mode only).
 - Guest network: with `egress: true` (default) each agent has an isolated internal network and only the egress proxy as a route out; with `egress: false` there is no network. Credential injection is implemented (see M7 above), but secrets at rest are plaintext files (0600), not encrypted.
-- Dashboard UI was typechecked and built but could not be rendered in a browser in the dev session (no usable browser reachable); the server side was verified end to end with curl. Look at it once and fix any visual issues. No tests for the React code yet.
+- Dashboard UI: rendered and inspected in a real Chromium (inside a container, replaying captured real API output), server side verified with curl and Go tests. No automated tests for the React code yet.
 - No authentication between the MCP harness and the daemon by design (see memory/decision and docs/THREAT_MODEL.md).
 
 Frontend (in `web/`, not yet created): `npm install`, `npm run dev`, `npm run build`.

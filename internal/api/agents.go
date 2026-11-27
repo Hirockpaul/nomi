@@ -143,6 +143,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/secrets", s.admin(s.listSecrets))
 	mux.HandleFunc("PUT /api/v1/secrets/{name}", s.admin(s.setSecret))
 	mux.HandleFunc("DELETE /api/v1/secrets/{name}", s.admin(s.deleteSecret))
+	mux.HandleFunc("GET /api/v1/monitor", s.admin(s.monitor))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.listAudit))
 	mux.HandleFunc("GET /api/v1/audit/verify", s.admin(s.verifyAudit))
 }

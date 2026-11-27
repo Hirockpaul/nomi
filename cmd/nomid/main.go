@@ -24,6 +24,7 @@ import (
 	"nomi/internal/dashboard"
 	"nomi/internal/egress"
 	"nomi/internal/guard"
+	"nomi/internal/metrics"
 	"nomi/internal/policy"
 	"nomi/internal/runtime"
 	"nomi/internal/runtime/docker"
@@ -128,7 +129,12 @@ func run() error {
 		Approvals:       approval.NewManager(),
 		ApprovalTimeout: time.Duration(cfg.ApprovalTimeoutSec) * time.Second,
 	}
-	srv := api.New(cfg.Socket, log, mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: secretStore, Policies: pols})
+	// Background sampling of host and per-computer resource use for the monitoring page.
+	col := metrics.New(cfg.DataDir, rt.Stats)
+	go col.Run(ctx)
+
+	srv := api.New(cfg.Socket, log, mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: secretStore, Policies: pols,
+		Metrics: col, Info: api.Info{Runtime: cfg.Runtime, Egress: cfg.Egress}})
 	if cfg.DashboardPort != 0 {
 		if err := startDashboard(ctx, log, cfg, srv); err != nil {
 			log.Warn("dashboard disabled", "err", err)

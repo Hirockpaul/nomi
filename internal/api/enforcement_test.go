@@ -21,6 +21,7 @@ import (
 	"nomi/internal/approval"
 	"nomi/internal/audit"
 	"nomi/internal/guard"
+	"nomi/internal/metrics"
 	"nomi/internal/policy"
 	"nomi/internal/runtime"
 	"nomi/internal/secrets"
@@ -30,6 +31,7 @@ type fakeRT struct {
 	runtime.Runtime
 	execs      int
 	notRunning bool
+	computers  []string
 	guest      *fakeGuest
 	mu         sync.Mutex
 	streamQ    url.Values
@@ -62,7 +64,17 @@ func (f *fakeRT) Call(_ context.Context, _, method string, _ []byte) ([]byte, er
 	}
 	return []byte(`{"stdout":"ok","exit_code":0}`), nil
 }
-func (f *fakeRT) List(context.Context) ([]runtime.Computer, error) { return nil, nil }
+func (f *fakeRT) List(context.Context) ([]runtime.Computer, error) {
+	var out []runtime.Computer
+	for _, n := range f.computers {
+		st := runtime.StateRunning
+		if n == "idle" {
+			st = runtime.StateStopped
+		}
+		out = append(out, runtime.Computer{Name: n, State: st})
+	}
+	return out, nil
+}
 
 type env struct {
 	h    http.Handler
@@ -72,6 +84,7 @@ type env struct {
 	sec  secrets.Store
 	mgr  *agent.Manager
 	al   *audit.Log
+	met  *metrics.Collector
 }
 
 func newEnv(t *testing.T) *env {
@@ -88,8 +101,10 @@ func newEnv(t *testing.T) *env {
 	sec := secrets.Store{Dir: filepath.Join(dir, "secrets")}
 	mgr.SetSecrets(sec)
 	g := &guard.Guard{Policies: pols, Audit: al, Approvals: approval.NewManager(), ApprovalTimeout: 2 * time.Second}
-	srv := api.New("unused", quiet(), mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: sec, Policies: pols})
-	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al}
+	met := metrics.New(dir, nil)
+	srv := api.New("unused", quiet(), mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: sec, Policies: pols,
+		Metrics: met, Info: api.Info{Runtime: "docker", Egress: true}})
+	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al, met: met}
 }
 
 func (e *env) do(method, path, actor string, body any) *httptest.ResponseRecorder {

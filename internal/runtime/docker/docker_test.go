@@ -190,3 +190,58 @@ func TestReadStreamStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]uint64{
+		"0B": 0, "512B": 512, "34.2MiB": 35861299, "2GiB": 2 << 30, "1.5GB": 1500000000,
+		"10kB": 10000, "4KiB": 4096, " 7MiB ": 7 << 20, "1TiB": 1 << 40,
+	} {
+		got, ok := parseSize(in)
+		if !ok || got != want {
+			t.Errorf("parseSize(%q) = %d,%v want %d", in, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"", "MiB", "12", "12 parsecs", "--"} {
+		if _, ok := parseSize(bad); ok {
+			t.Errorf("parseSize(%q) should fail", bad)
+		}
+	}
+}
+
+func TestParseStatsKeepsOnlyAgentComputers(t *testing.T) {
+	out := []byte(`{"Name":"nomi-demo","CPUPerc":"12.50%","MemUsage":"512MiB / 2GiB"}
+{"Name":"nomi-egress","CPUPerc":"0.10%","MemUsage":"9MiB / 256MiB"}
+{"Name":"nomi-worker","CPUPerc":"0.00%","MemUsage":"34.2MiB / 2GiB"}
+{"Name":"someone-elses-container","CPUPerc":"99%","MemUsage":"1GiB / 4GiB"}
+{"Name":"nomi-bad","CPUPerc":"n/a","MemUsage":"1MiB / 2GiB"}
+not json at all
+{"Name":"nomi-nomem","CPUPerc":"1%","MemUsage":"--"}
+
+`)
+	got := parseStats(out)
+	if len(got) != 2 || got[0].Name != "demo" || got[1].Name != "worker" {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].CPUPercent != 12.5 || got[0].MemBytes != 512<<20 || got[0].MemLimit != 2<<30 {
+		t.Fatalf("%+v", got[0])
+	}
+	if parseStats(nil) != nil || parseStats([]byte("garbage")) != nil {
+		t.Fatal("garbage must yield nothing")
+	}
+}
+
+func TestStatsUsesNoStreamAndSurfacesErrors(t *testing.T) {
+	var args []string
+	d := &Docker{run: func(_ context.Context, _ []byte, a ...string) ([]byte, []byte, error) {
+		args = a
+		return []byte(`{"Name":"nomi-a","CPUPerc":"1.0%","MemUsage":"1MiB / 1GiB"}`), nil, nil
+	}}
+	st, err := d.Stats(context.Background())
+	if err != nil || len(st) != 1 || strings.Join(args, " ") != "stats --no-stream --format {{json .}}" {
+		t.Fatalf("%v %v %v", st, err, args)
+	}
+	d = &Docker{run: fake("", "Cannot connect to the Docker daemon", errors.New("exit 1"))}
+	if _, err := d.Stats(context.Background()); err == nil {
+		t.Fatal("a failing docker must be an error, not an empty result")
+	}
+}

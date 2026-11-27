@@ -16,6 +16,7 @@ import (
 	"nomi/internal/approval"
 	"nomi/internal/audit"
 	"nomi/internal/guard"
+	"nomi/internal/metrics"
 	"nomi/internal/policy"
 	"nomi/internal/secrets"
 	"nomi/internal/version"
@@ -44,6 +45,7 @@ type Server struct {
 	deps    Deps
 	mux     *http.ServeMux
 	terms   termCounter
+	mon     monitorCache
 }
 
 // Deps are the daemon services the agent API needs.
@@ -53,6 +55,14 @@ type Deps struct {
 	Approvals *approval.Manager
 	Secrets   secrets.Store
 	Policies  policy.Store
+	Metrics   *metrics.Collector
+	Info      Info
+}
+
+// Info describes how the daemon is configured (shown on the monitoring page).
+type Info struct {
+	Runtime string
+	Egress  bool
 }
 
 // New builds a Server listening on the given unix socket path. mgr may be nil

@@ -10,3 +10,26 @@ body { @apply bg-slate-950 text-slate-200 antialiased; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 :focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+
+/* Chart tokens. Categorical slots 1-4 (dark steps) validated with the data-viz
+   validator against the card surface: worst adjacent CVD distance 8.4, normal
+   vision 19.8, all >= 3:1. Order is fixed: color follows the entity. */
+.viz-root,
+:root {
+  color-scheme: dark;
+  --viz-surface: #0a1022;
+  --viz-text: #e2e8f0;
+  --viz-text-2: #94a3b8;
+  --viz-text-3: #64748b;
+  --viz-grid: #1c2740;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --seq-fill: #3987e5; /* sequential blue, step 400 */
+  --seq-track: #0d366b; /* same ramp, step 700 */
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+}

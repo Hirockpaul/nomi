@@ -129,7 +129,7 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 	ok := []struct{ m, p string }{
 		{"GET", "/api/v1/agents"}, {"GET", "/api/v1/agents/a"}, {"GET", "/api/v1/agents/a/checkpoints"},
 		{"POST", "/api/v1/agents/a/start"}, {"POST", "/api/v1/agents/a/screenshot"},
-		{"GET", "/api/v1/audit?agent=a&limit=50"}, {"GET", "/api/v1/approvals"},
+		{"GET", "/api/v1/audit?agent=a&limit=50"}, {"GET", "/api/v1/monitor?window=3600"}, {"GET", "/api/v1/approvals"},
 		{"POST", "/api/v1/approvals/deadbeef/approve"}, {"POST", "/api/v1/approvals/deadbeef/deny"},
 	}
 	for _, c := range ok {

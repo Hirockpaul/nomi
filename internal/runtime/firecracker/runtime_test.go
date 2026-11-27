@@ -28,6 +28,7 @@ import (
 const fakeFirecracker = `#!/bin/bash
 # stands in for the firecracker binary in tests
 if [ "$FAKE_FC_FAIL" = 1 ]; then echo "Failed to open /dev/kvm: Permission denied (os error 13)" >&2; exit 1; fi
+if [ "$FAKE_FC_BUSY" = 1 ]; then exec -a firecracker-fake bash -c 'while :; do :; done'; fi
 exec -a firecracker-fake sleep 300
 `
 
@@ -880,5 +881,73 @@ func TestStreamOpensARealShellOverTheVsockHandshake(t *testing.T) {
 	// and a computer that is not running is reported as such, quickly
 	if _, err := rt.Stream(ctx, "ghost", "pty", nil); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestParseProcStat(t *testing.T) {
+	// fields after the command name: state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime
+	line := "123 (firecracker-fake) S 1 123 123 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 1 0 5000 1000000 100 18446744073709551615"
+	if got, err := parseProcStat([]byte(line)); err != nil || got != 300 {
+		t.Fatalf("%d %v", got, err)
+	}
+	// a command name containing spaces and parentheses must not shift the fields
+	tricky := "9 (evil) name (x)) R 1 9 9 0 -1 0 0 0 0 0 7 3 0 0 20 0 1 0 1 1 1 1"
+	if got, err := parseProcStat([]byte(tricky)); err != nil || got != 10 {
+		t.Fatalf("%d %v", got, err)
+	}
+	for _, bad := range []string{"", "no parens", "1 (x) S 1 2", "1 (x) S 1 1 1 0 -1 0 0 0 0 0 a b"} {
+		if _, err := parseProcStat([]byte(bad)); err == nil {
+			t.Errorf("%q must be an error", bad)
+		}
+	}
+}
+
+func TestStatsMeasuresARealProcess(t *testing.T) {
+	rt := newRT(t)
+	ctx := context.Background()
+	t.Setenv("FAKE_FC_BUSY", "1") // the fake VMM burns one core
+	s := spec("busy")
+	s.MemoryMB = 512
+	rt.Create(ctx, s)
+	rt.Create(ctx, spec("idle"))
+	if st, _ := rt.Stats(ctx); len(st) != 0 {
+		t.Fatalf("computers that are not running have no stats: %+v", st)
+	}
+	if err := rt.Start(ctx, "busy"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_FC_BUSY", "")
+	if err := rt.Start(ctx, "idle"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := rt.Stats(ctx)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("%v %+v", err, first)
+	}
+	time.Sleep(700 * time.Millisecond)
+	second, _ := rt.Stats(ctx)
+	by := map[string]runtime.ComputerStats{}
+	for _, c := range second {
+		by[c.Name] = c
+	}
+	if c := by["busy"]; c.CPUPercent < 50 || c.CPUPercent > 130 {
+		t.Fatalf("a process spinning one core should read about 100%%, got %.1f", c.CPUPercent)
+	}
+	if c := by["idle"]; c.CPUPercent > 20 {
+		t.Fatalf("a sleeping process should read near 0%%, got %.1f", c.CPUPercent)
+	}
+	if by["busy"].MemBytes == 0 || by["busy"].MemLimit != 512<<20 || by["idle"].MemLimit != uint64(rt.cfg.MemoryMB)<<20 {
+		t.Fatalf("memory fields: %+v %+v", by["busy"], by["idle"])
+	}
+	rt.Stop(ctx, "busy")
+	rt.Stop(ctx, "idle")
+	if st, _ := rt.Stats(ctx); len(st) != 0 {
+		t.Fatalf("stopped computers must disappear: %+v", st)
+	}
+	rt.cpuMu.Lock()
+	n := len(rt.cpuLast)
+	rt.cpuMu.Unlock()
+	if n != 0 {
+		t.Fatal("readings for gone computers must be forgotten")
 	}
 }

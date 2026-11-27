@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Runs fn now and every `ms` while the tab is visible. Calls never overlap. */
-export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[], enabled = true) {
+export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[], enabled = true, keepPrevious = false) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [fetching, setFetching] = useState(false);
   const fnRef = useRef(fn);
   fnRef.current = fn;
   const busy = useRef(false);
@@ -11,6 +12,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[], en
   const run = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
+    setFetching(true);
     try {
       setData(await fnRef.current());
       setError(null);
@@ -18,12 +20,13 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[], en
       setError(e as Error);
     } finally {
       busy.current = false;
+      setFetching(false);
     }
   }, []);
 
   useEffect(() => {
     if (!enabled) return;
-    setData(null);
+    if (!keepPrevious) setData(null); // monitoring views hold the previous frame instead of flashing empty
     void run();
     const t = setInterval(() => {
       if (document.visibilityState === "visible") void run();
@@ -37,7 +40,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[], en
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ms, enabled, ...deps]);
 
-  return { data, error, reload: run };
+  return { data, error, fetching, reload: run };
 }
 
 export function useNow(ms = 1000) {

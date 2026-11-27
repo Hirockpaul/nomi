@@ -72,6 +72,10 @@ func ValidateName(name string) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("%w: name must match %s", ErrInvalid, nameRe)
 	}
+	// "nomi-egress" is the proxy's container name; an agent of that name would collide with it.
+	if name == "egress" {
+		return fmt.Errorf("%w: %q is reserved", ErrInvalid, name)
+	}
 	return nil
 }
 

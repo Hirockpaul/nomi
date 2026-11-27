@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -521,4 +522,68 @@ func (d *Docker) Stream(ctx context.Context, name, path string, q url.Values) (i
 		return nil, err
 	}
 	return &execStream{cmd: cmd, stdin: stdin, stdout: br}, nil
+}
+
+var memUnits = map[string]float64{
+	"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12,
+	"KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40,
+}
+
+// parseSize parses docker's "34.2MiB" style sizes.
+func parseSize(s string) (uint64, bool) {
+	s = strings.TrimSpace(s)
+	i := 0
+	for i < len(s) && (s[i] == '.' || (s[i] >= '0' && s[i] <= '9')) {
+		i++
+	}
+	if i == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s[:i], 64)
+	mult, ok := memUnits[strings.ToUpper(strings.TrimSpace(s[i:]))]
+	if err != nil || !ok {
+		return 0, false
+	}
+	return uint64(v * mult), true
+}
+
+// parseStats parses `docker stats --no-stream --format '{{json .}}'` output,
+// keeping only agent computers (container names "nomi-<agent>", not the proxy).
+func parseStats(out []byte) []runtime.ComputerStats {
+	var res []runtime.ComputerStats
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var row struct{ Name, CPUPerc, MemUsage string }
+		if json.Unmarshal([]byte(line), &row) != nil {
+			continue
+		}
+		name, ok := strings.CutPrefix(row.Name, namePrefix)
+		if !ok || name == "egress" || name == "" {
+			continue
+		}
+		cpu, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(row.CPUPerc), "%"), 64)
+		if err != nil {
+			continue
+		}
+		used, limit, _ := strings.Cut(row.MemUsage, "/")
+		mu, ok1 := parseSize(used)
+		ml, _ := parseSize(limit)
+		if !ok1 {
+			continue
+		}
+		res = append(res, runtime.ComputerStats{Name: name, CPUPercent: cpu, MemBytes: mu, MemLimit: ml})
+	}
+	return res
+}
+
+// Stats reports CPU and memory of running agent computers.
+func (d *Docker) Stats(ctx context.Context) ([]runtime.ComputerStats, error) {
+	out, stderr, err := d.run(ctx, nil, "stats", "--no-stream", "--format", "{{json .}}")
+	if err != nil {
+		return nil, dockerErr("stats", stderr, err)
+	}
+	return parseStats(out), nil
 }

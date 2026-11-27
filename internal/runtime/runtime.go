@@ -71,6 +71,16 @@ type Computer struct {
 	DiskBytes int64
 }
 
+// ComputerStats is a computer's current resource use, as seen from the host.
+type ComputerStats struct {
+	Name string
+	// CPUPercent is CPU time used, as a percentage of ONE core (can exceed 100
+	// for a computer with several busy cores).
+	CPUPercent float64
+	MemBytes   uint64 // memory in use
+	MemLimit   uint64 // memory limit/size the computer was given (0 = unknown)
+}
+
 // Capabilities describe how a runtime stores persistent data.
 type Capabilities struct {
 	// HostVolumes means workspace and browser profile are plain host
@@ -97,6 +107,8 @@ type Runtime interface {
 	Call(ctx context.Context, name, method string, req []byte) ([]byte, error)
 	ImageExists(ctx context.Context, image string) (bool, error)
 	Capabilities() Capabilities
+	// Stats returns resource use of the running computers.
+	Stats(ctx context.Context) ([]ComputerStats, error)
 	// Purge deletes data a runtime keeps for a deleted computer (its data
 	// disk and snapshots). Runtimes with HostVolumes have nothing to do.
 	Purge(ctx context.Context, name string) error

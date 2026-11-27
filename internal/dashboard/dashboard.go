@@ -62,6 +62,7 @@ var allowed = []route{
 	{"GET", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/checkpoints$`)},
 	{"POST", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/(start|stop|restart|screenshot)$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/audit$`)},
+	{"GET", regexp.MustCompile(`^/api/v1/monitor$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/approvals$`)},
 	{"POST", regexp.MustCompile(`^/api/v1/approvals/[0-9a-f]{8}/(approve|deny)$`)},
 }

@@ -5,6 +5,7 @@ import { Approvals } from "./components/Approvals";
 import { Activity } from "./components/Activity";
 import { Details } from "./components/Details";
 import { Screen } from "./components/Screen";
+import MonitorPage from "./pages/Monitor";
 import { Empty, StateDot } from "./components/ui";
 
 const KEY = "nomi.agent";
@@ -15,6 +16,11 @@ export default function App() {
   const pending = usePoll(api.approvals, 1500, []);
   const status = usePoll(api.status, 10000, []);
   const [selected, setSelected] = useState<string | null>(() => localStorage.getItem(KEY));
+  const [view, setView] = useState<"computers" | "monitor">(() => (location.hash === "#monitor" ? "monitor" : "computers"));
+  const go = (v: "computers" | "monitor") => {
+    setView(v);
+    history.replaceState(null, "", v === "monitor" ? "#monitor" : "#");
+  };
 
   const list = agents.data ?? [];
   const agent = list.find((a) => a.name === selected) ?? list[0] ?? null;
@@ -34,7 +40,18 @@ export default function App() {
     <div className="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="text-xl font-semibold tracking-tight text-white">Nomi</h1>
-        <span className="text-sm text-slate-500">local computers for AI agents</span>
+        <nav aria-label="Pages" className="ml-2 flex rounded-lg border border-slate-800 text-sm">
+          {(["computers", "monitor"] as const).map((v) => (
+            <button
+              key={v}
+              aria-current={view === v ? "page" : undefined}
+              onClick={() => go(v)}
+              className={`px-3 py-1 capitalize first:rounded-l-lg last:rounded-r-lg ${view === v ? "bg-slate-700 text-white" : "text-slate-400 hover:bg-slate-800"}`}
+            >
+              {v}
+            </button>
+          ))}
+        </nav>
         <div className="ml-auto flex items-center gap-3 text-xs text-slate-500">
           {waiting.length > 0 && (
             <span className="rounded-full bg-amber-500 px-2 py-0.5 font-semibold text-slate-950">{waiting.length} waiting</span>
@@ -53,7 +70,9 @@ export default function App() {
 
       <Approvals pending={waiting} now={now} onChanged={() => { void pending.reload(); void agents.reload(); }} />
 
-      {list.length === 0 && !fatal ? (
+      {view === "monitor" ? (
+        <MonitorPage />
+      ) : list.length === 0 && !fatal ? (
         agents.data === null ? (
           <Empty>Loading…</Empty>
         ) : (

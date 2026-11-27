@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +32,10 @@ type Runtime struct {
 
 	mu    sync.Mutex
 	proxy *egress.Proxy
+
+	// last CPU readings per computer, to turn cumulative ticks into a rate
+	cpuMu   sync.Mutex
+	cpuLast map[string]cpuReading
 
 	// baseMu serializes building/creating against pruning, so a base that was
 	// just built but is not yet referenced by a computer is never deleted.
@@ -669,4 +674,97 @@ func (r *Runtime) RemoveEgress(name string) {
 	if p != nil {
 		p.RemoveUnix(name)
 	}
+}
+
+type cpuReading struct {
+	ticks uint64
+	at    time.Time
+}
+
+// clockTicks is the kernel's USER_HZ (100 on every Linux Nomi supports).
+const clockTicks = 100
+
+// parseProcStat extracts utime+stime (clock ticks) from /proc/<pid>/stat.
+// The command name is parenthesised and may contain spaces, so fields are
+// counted from the closing parenthesis.
+func parseProcStat(b []byte) (uint64, error) {
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0, errors.New("malformed /proc stat")
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 13 { // state is f[0]; utime is field 14 overall => f[11], stime f[12]
+		return 0, errors.New("short /proc stat")
+	}
+	ut, err1 := strconv.ParseUint(f[11], 10, 64)
+	st, err2 := strconv.ParseUint(f[12], 10, 64)
+	if err1 != nil || err2 != nil {
+		return 0, errors.New("bad /proc stat numbers")
+	}
+	return ut + st, nil
+}
+
+// Stats reports each running computer's CPU use (from its VMM process) and
+// memory (the VMM's resident set, which is what the host actually pays).
+func (r *Runtime) Stats(_ context.Context) ([]runtime.ComputerStats, error) {
+	des, err := os.ReadDir(filepath.Join(r.cfg.Dir, "vms"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	r.cpuMu.Lock()
+	defer r.cpuMu.Unlock()
+	if r.cpuLast == nil {
+		r.cpuLast = map[string]cpuReading{}
+	}
+	var res []runtime.ComputerStats
+	seen := map[string]bool{}
+	for _, de := range des {
+		name := de.Name()
+		st, err := r.loadState(name)
+		if err != nil {
+			continue
+		}
+		pid, alive := r.pid(name)
+		if !alive {
+			continue
+		}
+		seen[name] = true
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			continue
+		}
+		ticks, err := parseProcStat(stat)
+		if err != nil {
+			continue
+		}
+		cs := runtime.ComputerStats{Name: name}
+		if prev, ok := r.cpuLast[name]; ok && now.After(prev.at) && ticks >= prev.ticks {
+			cs.CPUPercent = float64(ticks-prev.ticks) / clockTicks / now.Sub(prev.at).Seconds() * 100
+		}
+		r.cpuLast[name] = cpuReading{ticks: ticks, at: now}
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", pid)); err == nil {
+			if f := strings.Fields(string(b)); len(f) >= 2 {
+				if pages, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+					cs.MemBytes = pages * uint64(os.Getpagesize())
+				}
+			}
+		}
+		mem := r.cfg.MemoryMB
+		if st.MemoryMB > 0 {
+			mem = st.MemoryMB
+		}
+		cs.MemLimit = uint64(mem) << 20
+		res = append(res, cs)
+	}
+	for name := range r.cpuLast { // forget computers that are gone
+		if !seen[name] {
+			delete(r.cpuLast, name)
+		}
+	}
+	return res, nil
 }

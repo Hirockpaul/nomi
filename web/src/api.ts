@@ -83,3 +83,58 @@ export const api = {
   approvals: () => json<Pending[]>("GET", "/api/v1/approvals"),
   decide: (id: string, approve: boolean) => json<unknown>("POST", `/api/v1/approvals/${enc(id)}/${approve ? "approve" : "deny"}`),
 };
+
+export interface MonitorComputer {
+  name: string;
+  state: string;
+  running: boolean;
+  cpu: number;
+  mem_bytes: number;
+  mem_limit: number;
+  disk_bytes: number;
+}
+
+export interface MonitorSeries {
+  times: number[];
+  step_seconds: number;
+  host_cpu: (number | null)[];
+  host_mem: (number | null)[];
+  computers: Record<string, { cpu: (number | null)[]; mem_bytes: (number | null)[]; mem_limit: number }>;
+}
+
+export interface MonitorActivity {
+  step_seconds: number;
+  times: number[];
+  agent: number[];
+  admin: number[];
+  network: number[];
+  blocked: number[];
+}
+
+export interface SecurityEvent {
+  time: string;
+  actor: string;
+  agent?: string;
+  action: string;
+  result: string;
+  detail?: string;
+  count: number;
+}
+
+export interface Monitor {
+  generated_at: string;
+  window_seconds: number;
+  daemon: { version: string; uptime_seconds: number; runtime: string; egress: boolean };
+  host: { cpu: number; mem_total: number; mem_used: number; load1: number; disk_total: number; disk_free: number };
+  sampler_error?: string;
+  computers: MonitorComputer[];
+  series: MonitorSeries;
+  activity: MonitorActivity;
+  security: SecurityEvent[];
+  totals: { pending_approvals: number; blocked: number; agent_actions: number; network_allowed: number };
+  audit: { ok: boolean; events: number; checked_at: string; error?: string };
+}
+
+export const monitorApi = {
+  monitor: (windowSeconds: number) => json<Monitor>("GET", `/api/v1/monitor?window=${windowSeconds}`),
+};

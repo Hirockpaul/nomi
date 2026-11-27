@@ -31,7 +31,7 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("%q: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "A", "1a", "a_b", "../x", "a b", "a/b", "-a", "x;rm"} {
+	for _, bad := range []string{"", "A", "1a", "a_b", "../x", "a b", "a/b", "-a", "x;rm", "egress"} {
 		if err := ValidateName(bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q should be invalid", bad)
 		}
