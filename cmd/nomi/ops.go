@@ -32,7 +32,7 @@ func newOpsCmds(load func() (config.Config, error)) []*cobra.Command {
 		if err != nil {
 			return nil, err
 		}
-		return client.New(cfg.Socket), nil
+		return newClient(cfg), nil
 	}
 
 	approvals := &cobra.Command{Use: "approvals", Short: "Review actions agents are waiting to do"}

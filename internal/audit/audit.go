@@ -174,6 +174,8 @@ func (l *Log) Verify() (uint64, error) {
 // Path returns the log file path.
 func (l *Log) Path() string { return l.path }
 
+var credRe = regexp.MustCompile(`nmi_[as]_[A-Za-z0-9_-]{16,}`)
+
 var schemeRe = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=:-]+`)
 
 var secretRe = regexp.MustCompile(`(?i)((?:authorization|bearer|token|secret|passw(?:or)?d|passwd|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[=: ]\s*["']?)[^\s"']+`)
@@ -181,6 +183,7 @@ var secretRe = regexp.MustCompile(`(?i)((?:authorization|bearer|token|secret|pas
 // Redact masks values that follow secret-looking keys, and truncates.
 // Best effort only: it cannot recognise every secret.
 func Redact(s string) string {
+	s = credRe.ReplaceAllString(s, "[REDACTED]")
 	s = schemeRe.ReplaceAllString(s, "$1 [REDACTED]")
 	s = secretRe.ReplaceAllString(s, "${1}[REDACTED]")
 	if len(s) > MaxDetail {

@@ -1,0 +1,47 @@
+# Runs the Nomi daemon as its own unprivileged OS user, so a compromised agent
+# computer or MCP client that reaches the daemon's files still cannot read the
+# administrator's home directory, and the administrator's shell cannot read the
+# daemon's state (secrets, backups, CA keys) without going through the API.
+#
+# Install with scripts/install-service.sh (needs root). UNTESTED on a real
+# systemd host as of this writing: read it before enabling.
+[Unit]
+Description=Nomi daemon (isolated persistent computers for AI agents)
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+User=nomi
+# The service group is the administrators' group, so /run/nomi (and the API
+# socket in it) is reachable by them and by nobody else. Files stay private
+# through UMask=0077 and the 0700 state directory.
+Group=nomi-admin
+# docker group access = root-equivalent on this host. Only Docker mode needs it;
+# Firecracker mode needs the kvm group instead. Remove the line you do not use.
+SupplementaryGroups=docker kvm
+Environment=HOME=/var/lib/nomi
+ExecStart=/usr/local/bin/nomid --data-dir /var/lib/nomi
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the daemon needs its own state directory, the docker socket and
+# /dev/kvm, and nothing else.
+StateDirectory=nomi
+StateDirectoryMode=0700
+RuntimeDirectory=nomi
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/nomi
+
+[Install]
+WantedBy=multi-user.target

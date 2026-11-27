@@ -37,7 +37,10 @@ var blockedPrefixes = func() []netip.Prefix {
 	for _, s := range []string{
 		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
 		"172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
-		"::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8", "64:ff9b::/96",
+		"::/96", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8", "64:ff9b::/96",
+		// 6to4 and Teredo wrap an IPv4 address (possibly an internal one) in a
+		// tunnel address; both are deprecated, so refuse them outright.
+		"2002::/16", "2001::/32",
 	} {
 		ps = append(ps, netip.MustParsePrefix(s))
 	}
@@ -50,7 +53,7 @@ var blockedPrefixes = func() []netip.Prefix {
 // hostname from being pointed at internal services (SSRF / DNS rebinding),
 // because the check is applied to the resolved address that is dialled.
 func IsBlocked(a netip.Addr) bool {
-	a = a.Unmap()
+	a = a.WithZone("").Unmap() // a zone ("fe80::1%eth0") would make every prefix test miss
 	for _, p := range blockedPrefixes {
 		if p.Contains(a) {
 			return true

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,6 +19,11 @@ type Config struct {
 	DataDir string `yaml:"data_dir"`
 	// Socket is the unix socket the daemon listens on.
 	Socket string `yaml:"socket"`
+	// SocketGroup, if set, makes the API socket group-accessible (mode 0660,
+	// group owned) so a separate OS user can run the daemon while members of
+	// this group administer it. Requires an administrator passphrase
+	// (`nomi admin init`): the daemon refuses to start otherwise.
+	SocketGroup string `yaml:"socket_group"`
 	// LogLevel is one of debug, info, warn, error.
 	LogLevel string `yaml:"log_level"`
 	// GuestImage is the Docker image used for agent computers.
@@ -37,6 +43,22 @@ type Config struct {
 	FirecrackerMemoryMB int `yaml:"firecracker_memory_mb"`
 	FirecrackerVCPUs    int `yaml:"firecracker_vcpus"`
 	FirecrackerDataMB   int `yaml:"firecracker_data_mb"`
+
+	// Backups (see `nomi backup`). Backups are encrypted to a public key kept
+	// on this machine; only the human-held backup key opens them.
+	// BackupDir is where backups are written (default <data dir>/backups,
+	// which is not on a separate disk: set BackupExternal for that).
+	BackupDir string `yaml:"backup_dir"`
+	// BackupExternal lists extra directories (another disk, a mounted share)
+	// every backup is copied to and checked.
+	BackupExternal []string `yaml:"backup_external"`
+	// BackupKeepLast and BackupKeepDays are the retention rules: the newest
+	// BackupKeepLast backups are always kept, plus anything younger than
+	// BackupKeepDays days.
+	BackupKeepLast int `yaml:"backup_keep_last"`
+	BackupKeepDays int `yaml:"backup_keep_days"`
+	// BackupIntervalHours makes the daemon back up on a schedule (0 = manual only).
+	BackupIntervalHours int `yaml:"backup_interval_hours"`
 }
 
 // DefaultDir returns the default data directory (~/.nomi).
@@ -62,6 +84,9 @@ func Default(dataDir string) Config {
 		FirecrackerMemoryMB: 1024,
 		FirecrackerVCPUs:    2,
 		FirecrackerDataMB:   4096,
+		BackupDir:           filepath.Join(dataDir, "backups"),
+		BackupKeepLast:      7,
+		BackupKeepDays:      30,
 	}
 }
 
@@ -106,6 +131,20 @@ func (c Config) Validate() error {
 	}
 	if c.DashboardPort != 0 && (c.DashboardPort < 1024 || c.DashboardPort > 65535) {
 		return fmt.Errorf("config: dashboard_port must be 0 (disabled) or between 1024 and 65535, got %d", c.DashboardPort)
+	}
+	if c.BackupKeepLast < 1 || c.BackupKeepDays < 0 || c.BackupIntervalHours < 0 || c.BackupIntervalHours > 24*365 {
+		return errors.New("config: backup_keep_last must be >= 1, backup_keep_days >= 0 and backup_interval_hours between 0 and 8760")
+	}
+	if c.BackupDir != "" && !filepath.IsAbs(c.BackupDir) {
+		return fmt.Errorf("config: backup_dir must be an absolute path, got %q", c.BackupDir)
+	}
+	for _, d := range c.BackupExternal {
+		if !filepath.IsAbs(d) {
+			return fmt.Errorf("config: backup_external entries must be absolute paths, got %q", d)
+		}
+		if rel, err := filepath.Rel(c.DataDir, d); err == nil && !strings.HasPrefix(rel, "..") {
+			return fmt.Errorf("config: backup_external %q is inside the data directory, so it is not external", d)
+		}
 	}
 	switch c.Runtime {
 	case "docker", "firecracker":

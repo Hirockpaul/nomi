@@ -10,11 +10,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
+	"strconv"
 	"time"
 
 	"nomi/internal/agent"
 	"nomi/internal/approval"
 	"nomi/internal/audit"
+	"nomi/internal/auth"
+	"nomi/internal/backup"
 	"nomi/internal/guard"
 	"nomi/internal/metrics"
 	"nomi/internal/policy"
@@ -29,6 +33,8 @@ type Health struct {
 
 // Status is returned by GET /api/v1/status.
 type Status struct {
+	// Auth is "required" once an administrator passphrase exists, else "legacy".
+	Auth      string    `json:"auth"`
 	Version   string    `json:"version"`
 	StartedAt time.Time `json:"started_at"`
 	UptimeSec int64     `json:"uptime_seconds"`
@@ -46,6 +52,7 @@ type Server struct {
 	mux     *http.ServeMux
 	terms   termCounter
 	mon     monitorCache
+	group   string
 }
 
 // Deps are the daemon services the agent API needs.
@@ -53,10 +60,15 @@ type Deps struct {
 	Guard     *guard.Guard
 	Audit     *audit.Log
 	Approvals *approval.Manager
-	Secrets   secrets.Store
+	Secrets   secrets.Backend
 	Policies  policy.Store
 	Metrics   *metrics.Collector
 	Info      Info
+	// Auth verifies credentials. nil, or with no administrator passphrase set,
+	// means legacy mode (see internal/auth).
+	Auth *auth.Service
+	// Backup runs backups (nil disables the backup routes).
+	Backup *backup.Service
 }
 
 // Info describes how the daemon is configured (shown on the monitoring page).
@@ -72,6 +84,8 @@ func New(socket string, log *slog.Logger, mgr *agent.Manager, deps Deps) *Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("GET /api/v1/status", s.status)
+	s.registerAuthRoutes(mux)
+	s.registerBackupRoutes(mux)
 	if mgr != nil {
 		s.registerAgentRoutes(mux)
 	}
@@ -82,6 +96,9 @@ func New(socket string, log *slog.Logger, mgr *agent.Manager, deps Deps) *Server
 	}
 	return s
 }
+
+// SetSocketGroup makes Run share the socket with an OS group (mode 0660).
+func (s *Server) SetSocketGroup(name string) { s.group = name }
 
 // Internal returns the router without the unix-socket Origin check, for
 // in-process callers that apply their own access control (the dashboard).
@@ -99,7 +116,21 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", s.socket, err)
 	}
-	if err := os.Chmod(s.socket, 0o600); err != nil {
+	mode := os.FileMode(0o600)
+	if s.group != "" {
+		g, err := user.LookupGroup(s.group)
+		if err != nil {
+			ln.Close()
+			return fmt.Errorf("socket_group %q: %w", s.group, err)
+		}
+		gid, _ := strconv.Atoi(g.Gid)
+		if err := os.Chown(s.socket, -1, gid); err != nil {
+			ln.Close()
+			return fmt.Errorf("chown socket to group %q: %w", s.group, err)
+		}
+		mode = 0o660
+	}
+	if err := os.Chmod(s.socket, mode); err != nil {
 		ln.Close()
 		return fmt.Errorf("chmod socket: %w", err)
 	}
@@ -153,6 +184,7 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, Status{
+		Auth:      s.authMode(),
 		Version:   version.Version,
 		StartedAt: s.started,
 		UptimeSec: int64(time.Since(s.started).Seconds()),

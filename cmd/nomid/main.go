@@ -3,6 +3,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +23,8 @@ import (
 	"nomi/internal/api"
 	"nomi/internal/approval"
 	"nomi/internal/audit"
+	"nomi/internal/auth"
+	"nomi/internal/backup"
 	"nomi/internal/config"
 	"nomi/internal/dashboard"
 	"nomi/internal/egress"
@@ -82,9 +87,20 @@ func run() error {
 	}
 	mgr := agent.NewManager(rt, cfg.Runtime, cfg.DataDir, cfg.GuestImage)
 	mgr.SetPolicies(pols)
-	secretStore := secrets.Store{Dir: filepath.Join(cfg.DataDir, "secrets")}
-	if err := os.MkdirAll(secretStore.Dir, 0o700); err != nil {
+	secretsDir := filepath.Join(cfg.DataDir, "secrets")
+	if err := os.MkdirAll(secretsDir, 0o700); err != nil {
 		return err
+	}
+	// Decrypted values for the egress proxy live only in RAM (tmpfs).
+	secretStore := secrets.NewService(secretsDir, ramStageDir(cfg.DataDir), secrets.SecretTool{Account: keyringAccount(cfg.DataDir)})
+	if err := secretStore.Start(); err != nil {
+		return fmt.Errorf("secret storage: %w", err)
+	}
+	defer secretStore.Stop()
+	if st := secretStore.Status(); st.Mode == "plaintext" {
+		log.Warn("secrets are stored as plaintext files: run `nomi secret init` to encrypt them")
+	} else if st.Locked {
+		log.Warn("secret vault is locked: credential injection is paused until `nomi unlock`")
 	}
 	mgr.SetSecrets(secretStore)
 
@@ -98,7 +114,7 @@ func run() error {
 		}
 		mgr.EnableEgress(egress.NewStore(filepath.Join(egressDir, "rules.json")),
 			egress.CAStore{Dir: filepath.Join(egressDir, "ca")},
-			runtime.EgressSpec{Image: cfg.GuestImage, RulesDir: egressDir, LogsDir: logsDir, SecretsDir: secretStore.Dir})
+			runtime.EgressSpec{Image: cfg.GuestImage, RulesDir: egressDir, LogsDir: logsDir, SecretsDir: secretStore.ProxyDir()})
 		// Proxy decisions flow into the same tamper-evident audit log.
 		go egress.Tail(ctx, filepath.Join(logsDir, "events.jsonl"), filepath.Join(logsDir, ".offset"), func(e egress.Event) {
 			res, detail := "allowed", fmt.Sprintf("%s %s:%d", e.Method, e.Host, e.Port)
@@ -133,10 +149,27 @@ func run() error {
 	col := metrics.New(cfg.DataDir, rt.Stats)
 	go col.Run(ctx)
 
-	srv := api.New(cfg.Socket, log, mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: secretStore, Policies: pols,
+	authSvc, err := auth.Open(filepath.Join(cfg.DataDir, "auth"))
+	if err != nil {
+		return fmt.Errorf("open auth state: %w", err)
+	}
+	if cfg.SocketGroup != "" && !authSvc.Configured() {
+		return errors.New("socket_group is set but no administrator passphrase exists: any group member would be a full administrator. Start once without socket_group, run `nomi admin init`, then enable it")
+	}
+	if !authSvc.Configured() {
+		log.Warn("authentication is OFF (legacy mode): anything that can reach the socket is an administrator. Run `nomi admin init`.")
+	}
+
+	bk := newBackupService(cfg, mgr, secretStore, al)
+	if cfg.BackupIntervalHours > 0 {
+		go runBackupSchedule(ctx, log, bk, time.Duration(cfg.BackupIntervalHours)*time.Hour, al)
+	}
+
+	srv := api.New(cfg.Socket, log, mgr, api.Deps{Backup: bk, Auth: authSvc, Guard: g, Audit: al, Approvals: g.Approvals, Secrets: secretStore, Policies: pols,
 		Metrics: col, Info: api.Info{Runtime: cfg.Runtime, Egress: cfg.Egress}})
+	srv.SetSocketGroup(cfg.SocketGroup)
 	if cfg.DashboardPort != 0 {
-		if err := startDashboard(ctx, log, cfg, srv); err != nil {
+		if err := startDashboard(ctx, log, cfg, srv, authSvc); err != nil {
 			log.Warn("dashboard disabled", "err", err)
 		}
 	}
@@ -145,7 +178,7 @@ func run() error {
 
 // startDashboard serves the web UI on loopback TCP. Failure (for example the
 // port being taken) disables the dashboard but never stops the daemon.
-func startDashboard(ctx context.Context, log *slog.Logger, cfg config.Config, srv *api.Server) error {
+func startDashboard(ctx context.Context, log *slog.Logger, cfg config.Config, srv *api.Server, authn dashboard.Authn) error {
 	token, err := dashboard.LoadOrCreateToken(filepath.Join(cfg.DataDir, "dashboard-token"))
 	if err != nil {
 		return err
@@ -156,7 +189,7 @@ func startDashboard(ctx context.Context, log *slog.Logger, cfg config.Config, sr
 		return err
 	}
 	hs := &http.Server{
-		Handler:           dashboard.Handler(srv.Internal(), token, cfg.DashboardPort),
+		Handler:           dashboard.Handler(srv.Internal(), token, cfg.DashboardPort, authn),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -189,4 +222,82 @@ func newRuntime(ctx context.Context, cfg config.Config) (runtime.Runtime, error)
 		return nil, fmt.Errorf("runtime is firecracker but it cannot run: %w", err)
 	}
 	return fcrt.New(ctx, fc), nil
+}
+
+// ramStageDir is where decrypted secrets are staged for the egress proxy. It
+// must be tmpfs (checked at startup): $XDG_RUNTIME_DIR, else /dev/shm.
+func ramStageDir(dataDir string) string {
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" {
+		base = "/dev/shm"
+	}
+	return filepath.Join(base, fmt.Sprintf("nomi-%d-%s", os.Getuid(), shortHash(dataDir)), "secrets")
+}
+
+func keyringAccount(dataDir string) string { return shortHash(dataDir) }
+
+func shortHash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:6])
+}
+
+func newBackupService(cfg config.Config, mgr *agent.Manager, sec *secrets.Service, al *audit.Log) *backup.Service {
+	dir := cfg.BackupDir
+	if dir == "" {
+		dir = filepath.Join(cfg.DataDir, "backups")
+	}
+	return &backup.Service{
+		DataDir: cfg.DataDir, Dir: dir, External: cfg.BackupExternal,
+		KeepLast: cfg.BackupKeepLast, KeepFor: time.Duration(cfg.BackupKeepDays) * 24 * time.Hour,
+		RecipientPath: filepath.Join(cfg.DataDir, "backup", "recipient.pub"),
+		Quiesce:       mgr.Quiesce,
+		Version:       version.Version,
+		AuditHead: func() string {
+			_, head, _ := audit.Verify(al.Path())
+			return head
+		},
+		Extras: func() (map[string][]byte, error) {
+			ex := map[string][]byte{}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if as, err := mgr.List(ctx); err == nil {
+				ex["agents.json"], _ = json.MarshalIndent(as, "", "  ")
+			}
+			// The vault master key travels INSIDE the encrypted backup, so the
+			// backup key alone restores everything; restore re-wraps it under a
+			// new passphrase. A locked vault is saved as-is (keys.json) and
+			// then needs the old passphrase or recovery key.
+			if sec.Vault.Initialized() {
+				if k, err := sec.Vault.MasterKey(); err == nil {
+					ex["vault-master.key"] = []byte(hex.EncodeToString(k))
+				}
+			}
+			return ex, nil
+		},
+	}
+}
+
+// runBackupSchedule backs up every interval; failures are logged and audited,
+// never fatal.
+func runBackupSchedule(ctx context.Context, log *slog.Logger, bk *backup.Service, every time.Duration, al *audit.Log) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if !bk.Configured() {
+				log.Warn("scheduled backup skipped: run `nomi backup init` first")
+				continue
+			}
+			out, err := bk.Create(ctx, true)
+			res, detail := "allowed", out.Path
+			if err != nil {
+				res, detail = "error", err.Error()
+				log.Error("scheduled backup failed", "err", err)
+			}
+			_, _ = al.Append(audit.Event{Actor: "system", Action: "backup_create", Result: res, Detail: detail})
+		}
+	}
 }

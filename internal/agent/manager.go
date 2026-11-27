@@ -57,7 +57,7 @@ type Manager struct {
 	policies    policy.Store
 	egress      *egress.Store
 	cas         egress.CAStore
-	secrets     secrets.Store
+	secrets     secrets.Backend
 	egressSpec  runtime.EgressSpec
 	locks       sync.Map // agent name -> *sync.Mutex; serializes lifecycle/checkpoint ops
 }
@@ -342,7 +342,7 @@ func (m *Manager) EnableEgress(store *egress.Store, cas egress.CAStore, spec run
 }
 
 // SetSecrets sets the secret store policies' {{secret:NAME}} references are checked against.
-func (m *Manager) SetSecrets(s secrets.Store) { m.secrets = s }
+func (m *Manager) SetSecrets(s secrets.Backend) { m.secrets = s }
 
 // SetPolicies sets where per-agent policies are stored.
 func (m *Manager) SetPolicies(s policy.Store) { m.policies = s }

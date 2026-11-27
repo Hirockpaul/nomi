@@ -20,6 +20,7 @@ import (
 	"nomi/internal/api"
 	"nomi/internal/approval"
 	"nomi/internal/audit"
+	"nomi/internal/auth"
 	"nomi/internal/guard"
 	"nomi/internal/metrics"
 	"nomi/internal/policy"
@@ -45,6 +46,8 @@ func (f *fakeRT) Stream(_ context.Context, _, _ string, q url.Values) (io.ReadWr
 	go f.guest.serve(b)
 	return a, nil
 }
+
+func (f *fakeRT) Delete(context.Context, string) error { return nil }
 
 func (f *fakeRT) lastStreamQuery() url.Values {
 	f.mu.Lock()
@@ -85,9 +88,14 @@ type env struct {
 	mgr  *agent.Manager
 	al   *audit.Log
 	met  *metrics.Collector
+	auth *auth.Service
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvAuth(t, false) }
+
+// newEnvAuth builds a test daemon; withAuth attaches a credential store (not
+// yet configured: tests call init/login themselves).
+func newEnvAuth(t *testing.T, withAuth bool) *env {
 	dir := t.TempDir()
 	al, err := audit.Open(filepath.Join(dir, "audit.log"))
 	if err != nil {
@@ -102,12 +110,25 @@ func newEnv(t *testing.T) *env {
 	mgr.SetSecrets(sec)
 	g := &guard.Guard{Policies: pols, Audit: al, Approvals: approval.NewManager(), ApprovalTimeout: 2 * time.Second}
 	met := metrics.New(dir, nil)
+	var as *auth.Service
+	if withAuth {
+		var err error
+		if as, err = auth.Open(filepath.Join(dir, "auth")); err != nil {
+			t.Fatal(err)
+		}
+		as.Time, as.Memory, as.Threads = 1, 8, 1 // light argon2id for tests
+	}
 	srv := api.New("unused", quiet(), mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: sec, Policies: pols,
-		Metrics: met, Info: api.Info{Runtime: "docker", Egress: true}})
-	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al, met: met}
+		Metrics: met, Info: api.Info{Runtime: "docker", Egress: true}, Auth: as})
+	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al, met: met, auth: as}
 }
 
 func (e *env) do(method, path, actor string, body any) *httptest.ResponseRecorder {
+	return e.doAuth(method, path, actor, "", body)
+}
+
+// doAuth is do with an Authorization bearer credential.
+func (e *env) doAuth(method, path, actor, bearer string, body any) *httptest.ResponseRecorder {
 	var buf bytes.Buffer
 	if body != nil {
 		json.NewEncoder(&buf).Encode(body)
@@ -115,6 +136,9 @@ func (e *env) do(method, path, actor string, body any) *httptest.ResponseRecorde
 	req := httptest.NewRequest(method, path, &buf)
 	if actor != "" {
 		req.Header.Set(api.ActorHeader, actor)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)

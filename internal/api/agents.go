@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 
 	"nomi/internal/agent"
 	"nomi/internal/approval"
 	"nomi/internal/audit"
-	"nomi/internal/guard"
 	"nomi/internal/guest"
 	"nomi/internal/policy"
 	"nomi/internal/runtime"
@@ -38,65 +38,23 @@ type CreateAgentRequest struct {
 	Name string `json:"name"`
 }
 
-// ActorHeader identifies who is calling. Absent means the human admin (CLI).
-// The MCP server sets "agent", which subjects calls to the agent's policy.
-// It is NOT authentication: see docs/THREAT_MODEL.md.
-const (
-	ActorHeader = "X-Nomi-Actor"
-	ActorAgent  = "agent"
-)
+// workspaceRoot is where the guest resolves relative file paths.
+const workspaceRoot = "/home/agent/workspace"
 
-func actorOf(r *http.Request) (guard.Actor, bool) {
-	switch r.Header.Get(ActorHeader) {
-	case "", string(guard.Admin):
-		return guard.Admin, true
-	case string(guard.Agent):
-		return guard.Agent, true
+// policyPath gives a file path one canonical spelling before policy rules are
+// matched, so "./.ssh/x", "a/../.ssh/x", "//x" and the absolute workspace path
+// cannot dodge a rule written for ".ssh/*". Paths inside the workspace become
+// workspace-relative. (It is lexical: a symlink inside the workspace can still
+// alias a path; the guest's own confinement check is what keeps files inside.)
+func policyPath(p string) string {
+	c := path.Clean(strings.ReplaceAll(p, "\\", "/"))
+	if c == workspaceRoot {
+		return "."
 	}
-	return "", false
-}
-
-// admin wraps a handler that agents may never call.
-func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		actor, ok := actorOf(r)
-		if !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + ActorHeader})
-			return
-		}
-		if actor == guard.Agent {
-			if s.deps.Audit != nil {
-				_, _ = s.deps.Audit.Append(audit.Event{Actor: "agent", Agent: r.PathValue("name"), Action: "admin:" + r.Method + " " + r.URL.Path, Result: "denied", Detail: "operation not available to agents"})
-			}
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "denied: this operation is not available to agents"})
-			return
-		}
-		h(w, r)
+	if rest, ok := strings.CutPrefix(c, workspaceRoot+"/"); ok {
+		return rest
 	}
-}
-
-// authorize runs the guard for an agent-capable operation. It writes the
-// response and returns false when the operation must not proceed.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, arg string) bool {
-	if s.deps.Guard == nil {
-		return true
-	}
-	actor, ok := actorOf(r)
-	if !ok {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + ActorHeader})
-		return false
-	}
-	err := s.deps.Guard.Authorize(r.Context(), actor, r.PathValue("name"), action, arg)
-	if err == nil {
-		return true
-	}
-	var de *guard.DeniedError
-	code := http.StatusInternalServerError
-	if errors.As(err, &de) {
-		code = http.StatusForbidden
-	}
-	writeJSON(w, code, map[string]string{"error": err.Error()})
-	return false
+	return c
 }
 
 // execLine renders argv as the command line policies are matched against.
@@ -119,9 +77,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	// Agent-capable operations: policy, approval and audit apply to actor=agent.
 	mux.HandleFunc("POST /api/v1/agents/{name}/exec", s.exec)
 	mux.HandleFunc("POST /api/v1/agents/{name}/screenshot", s.screenshot)
-	mux.HandleFunc("POST /api/v1/agents/{name}/files/read", guestOp(s, s.agents.ReadFile, func(r guest.FileReadRequest) (string, string) { return "read_file", r.Path }))
-	mux.HandleFunc("POST /api/v1/agents/{name}/files/write", guestOp(s, s.agents.WriteFile, func(r guest.FileWriteRequest) (string, string) { return "write_file", r.Path }))
-	mux.HandleFunc("POST /api/v1/agents/{name}/files/list", guestOp(s, s.agents.ListFiles, func(r guest.FileListRequest) (string, string) { return "list_files", r.Path }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/read", guestOp(s, s.agents.ReadFile, func(r guest.FileReadRequest) (string, string) { return "read_file", policyPath(r.Path) }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/write", guestOp(s, s.agents.WriteFile, func(r guest.FileWriteRequest) (string, string) { return "write_file", policyPath(r.Path) }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/list", guestOp(s, s.agents.ListFiles, func(r guest.FileListRequest) (string, string) { return "list_files", policyPath(r.Path) }))
 	mux.HandleFunc("POST /api/v1/agents/{name}/browser", guestOp(s, s.agents.Browser, func(r guest.BrowserRequest) (string, string) {
 		arg := r.URL
 		if arg == "" {
@@ -140,9 +98,13 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/approvals/{id}/approve", s.admin(s.decideApproval(true)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
 	mux.HandleFunc("GET /ws/v1/agents/{name}/terminal", s.admin(s.terminal))
+	mux.HandleFunc("POST /api/v1/agents/{name}/tokens", s.admin(s.createToken))
+	mux.HandleFunc("GET /api/v1/agents/{name}/tokens", s.admin(s.listTokens))
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.admin(s.revokeToken))
 	mux.HandleFunc("GET /api/v1/secrets", s.admin(s.listSecrets))
 	mux.HandleFunc("PUT /api/v1/secrets/{name}", s.admin(s.setSecret))
 	mux.HandleFunc("DELETE /api/v1/secrets/{name}", s.admin(s.deleteSecret))
+	s.registerVaultRoutes(mux)
 	mux.HandleFunc("GET /api/v1/monitor", s.admin(s.monitor))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.listAudit))
 	mux.HandleFunc("GET /api/v1/audit/verify", s.admin(s.verifyAudit))
@@ -189,7 +151,11 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
 	purge := r.URL.Query().Get("purge") == "true"
-	err := s.agents.Delete(r.Context(), r.PathValue("name"), purge)
+	name := r.PathValue("name")
+	err := s.agents.Delete(r.Context(), name, purge)
+	if err == nil && s.deps.Auth != nil {
+		_ = s.deps.Auth.RevokeAgent(name) // a deleted computer's credentials must not outlive it
+	}
 	respond(w, http.StatusOK, map[string]bool{"deleted": true, "purged": purge}, err)
 }
 
@@ -246,6 +212,16 @@ func respond(w http.ResponseWriter, okCode int, v any, err error) {
 		code = http.StatusBadRequest
 	case errors.Is(err, runtime.ErrNotFound), errors.Is(err, agent.ErrCheckpointNotFound):
 		code = http.StatusNotFound
+	case errors.Is(err, secrets.ErrLocked):
+		code = http.StatusLocked
+	case errors.Is(err, secrets.ErrBadKey):
+		code = http.StatusForbidden
+	case errors.Is(err, secrets.ErrThrottled):
+		code = http.StatusTooManyRequests
+	case errors.Is(err, secrets.ErrNotInitialized), errors.Is(err, secrets.ErrAlreadyInitialized):
+		code = http.StatusConflict
+	case errors.Is(err, secrets.ErrInvalid):
+		code = http.StatusBadRequest
 	case errors.Is(err, runtime.ErrExists), errors.Is(err, agent.ErrCheckpointExists), errors.Is(err, agent.ErrNotRunning), errors.Is(err, agent.ErrNoImage):
 		code = http.StatusConflict
 	}

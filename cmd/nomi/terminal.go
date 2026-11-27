@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"nomi/internal/client"
 	"nomi/internal/config"
 )
 
@@ -47,7 +46,7 @@ what you type and see is not recorded. Leave with exit or Ctrl-D.`,
 
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
-			t, err := client.New(cfg.Socket).OpenTerminal(ctx, args[0], cols, rows, tn)
+			t, err := newClient(cfg).OpenTerminal(ctx, args[0], cols, rows, tn)
 			if err != nil {
 				return daemonErr(err)
 			}

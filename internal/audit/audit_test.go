@@ -73,10 +73,12 @@ func TestTamperingIsDetected(t *testing.T) {
 
 func TestRedaction(t *testing.T) {
 	for in, leak := range map[string]string{
-		"curl -H 'Authorization: Bearer abc123SECRET' http://x": "abc123SECRET",
-		"export API_KEY=sk-live-999":                            "sk-live-999",
-		"mysql --password=hunter2 db":                           "hunter2",
-		"token: ghp_abcdef":                                     "ghp_abcdef",
+		"curl -H 'Authorization: Bearer abc123SECRET' http://x":  "abc123SECRET",
+		"export API_KEY=sk-live-999":                             "sk-live-999",
+		"mysql --password=hunter2 db":                            "hunter2",
+		"token: ghp_abcdef":                                      "ghp_abcdef",
+		"NOMI=nmi_a_8f3kD0xQ2mZ9aB7cV1nL5pR6tY4uW3eH0jK8gS2dF1a": "8f3kD0xQ2mZ9aB7cV1nL5pR6tY4uW3eH0jK8gS2dF1a",
+		"echo nmi_s_Zk3mP9qL2xV7bN4cR8tY1uW6eH5jD0gA3sF2dK9wQ7":  "Zk3mP9qL2xV7bN4cR8tY1uW6eH5jD0gA3sF2dK9wQ7",
 	} {
 		out := Redact(in)
 		if strings.Contains(out, leak) || !strings.Contains(out, "[REDACTED]") {

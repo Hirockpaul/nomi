@@ -34,7 +34,22 @@ func (c *Client) OpenTerminal(ctx context.Context, name string, cols, rows int, 
 		q.Set("term", term)
 	}
 	u := "http://nomid/ws/v1/agents/" + url.PathEscape(name) + "/terminal?" + q.Encode()
-	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.wsClient()})
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		h := http.Header{}
+		if t := c.token(); t != "" {
+			h.Set("Authorization", "Bearer "+t)
+		}
+		return websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.wsClient(), HTTPHeader: h})
+	}
+	conn, resp, err := dial()
+	if err != nil && resp != nil && resp.StatusCode == http.StatusUnauthorized && c.Authenticator != nil {
+		if tok, aerr := c.Authenticator(ctx); aerr == nil {
+			c.setToken(tok)
+			conn, resp, err = dial()
+		} else {
+			return nil, aerr
+		}
+	}
 	if err != nil {
 		if resp != nil {
 			defer resp.Body.Close()

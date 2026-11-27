@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -30,7 +31,7 @@ func main() {
 }
 
 func newRoot() *cobra.Command {
-	var dataDir string
+	var dataDir, socket string
 	root := &cobra.Command{
 		Use:          "nomi",
 		Short:        "Nomi: local, persistent, reversible computers for AI agents",
@@ -38,7 +39,19 @@ func newRoot() *cobra.Command {
 	}
 	root.PersistentFlags().StringVar(&dataDir, "data-dir", "", "data directory (default ~/.nomi)")
 
+	root.PersistentFlags().StringVar(&socket, "socket", "", "daemon socket (or $NOMI_SOCKET); needed when the daemon runs as another user and its data directory is private")
+
 	load := func() (config.Config, error) {
+		if sock := firstNonEmpty(socket, os.Getenv("NOMI_SOCKET")); sock != "" {
+			// Talk to a daemon owned by another user: we cannot read its config, so use defaults.
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return config.Config{}, err
+			}
+			cfg := config.Default(firstNonEmpty(dataDir, filepath.Join(home, ".nomi-client")))
+			cfg.Socket = sock
+			return cfg, nil
+		}
 		d := dataDir
 		if d == "" {
 			var err error
@@ -50,7 +63,14 @@ func newRoot() *cobra.Command {
 	}
 
 	root.AddCommand(newCheckpointCmds(load)...)
+	root.AddCommand(newAuthCmds(load)...)
 	root.AddCommand(newOpsCmds(load)...)
+	secretSubs, vaultTop := newVaultCmds(load)
+	if sc, _, err := root.Find([]string{"secret"}); err == nil && sc != root {
+		sc.AddCommand(secretSubs...)
+	}
+	root.AddCommand(vaultTop...)
+	root.AddCommand(newBackupCmds(load)...)
 	root.AddCommand(newDashboardCmd(load), newTerminalCmd(load))
 	root.AddCommand(
 		newAgentCmd(load), newExecCmd(load), newScreenshotCmd(load), newMCPCmd(load),
@@ -120,10 +140,22 @@ func newRoot() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "nomid %s running, pid %d, up %ds\n", st.Version, st.PID, st.UptimeSec)
+				fmt.Fprintf(cmd.OutOrStdout(), "nomid %s running, pid %d, up %ds, auth: %s\n", st.Version, st.PID, st.UptimeSec, st.Auth)
+				if st.Auth == "legacy" {
+					fmt.Fprintln(cmd.OutOrStdout(), "WARNING: no administrator passphrase is set, so any process that can reach the socket is an administrator. Run `nomi admin init`.")
+				}
 				return nil
 			},
 		},
 	)
 	return root
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

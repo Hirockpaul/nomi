@@ -25,7 +25,7 @@ func newAgentCmd(load func() (config.Config, error)) *cobra.Command {
 		if err != nil {
 			return nil, err
 		}
-		return client.New(cfg.Socket), nil
+		return newClient(cfg), nil
 	}
 	wrap := func(err error) error {
 		if errors.Is(err, client.ErrNotRunning) {
@@ -45,6 +45,7 @@ func newAgentCmd(load func() (config.Config, error)) *cobra.Command {
 	}
 
 	agent := &cobra.Command{Use: "agent", Short: "Manage agent computers"}
+	agent.AddCommand(newTokenCmd(load))
 
 	agent.AddCommand(&cobra.Command{
 		Use: "create <name>", Short: "Create an agent computer (stopped)", Args: cobra.ExactArgs(1),
@@ -138,7 +139,7 @@ func newCheckpointCmds(load func() (config.Config, error)) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			err = f(cmd.Context(), client.New(cfg.Socket), cmd, args)
+			err = f(cmd.Context(), newClient(cfg), cmd, args)
 			if errors.Is(err, client.ErrNotRunning) {
 				return errors.New("daemon is not running (start it with: nomid)")
 			}
@@ -224,7 +225,7 @@ func newExecCmd(load func() (config.Config, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := client.New(cfg.Socket).Exec(cmd.Context(), args[0], guest.ExecRequest{Argv: args[1:], TimeoutSec: timeout})
+			resp, err := newClient(cfg).Exec(cmd.Context(), args[0], guest.ExecRequest{Argv: args[1:], TimeoutSec: timeout})
 			if errors.Is(err, client.ErrNotRunning) {
 				return errors.New("daemon is not running (start it with: nomid)")
 			}
@@ -258,7 +259,7 @@ func newScreenshotCmd(load func() (config.Config, error)) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			png, err := client.New(cfg.Socket).Screenshot(cmd.Context(), args[0])
+			png, err := newClient(cfg).Screenshot(cmd.Context(), args[0])
 			if errors.Is(err, client.ErrNotRunning) {
 				return errors.New("daemon is not running (start it with: nomid)")
 			}

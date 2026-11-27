@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nomi/internal/client"
 	"nomi/internal/config"
 )
 
@@ -28,7 +27,7 @@ func newDashboardCmd(load func() (config.Config, error)) *cobra.Command {
 			if cfg.DashboardPort == 0 {
 				return errors.New("the dashboard is disabled (dashboard_port: 0 in config.yaml)")
 			}
-			if _, err := client.New(cfg.Socket).Status(cmd.Context()); err != nil {
+			if _, err := newClient(cfg).Status(cmd.Context()); err != nil {
 				return daemonErr(err)
 			}
 			b, err := os.ReadFile(filepath.Join(cfg.DataDir, "dashboard-token"))

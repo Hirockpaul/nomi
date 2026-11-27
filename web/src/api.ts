@@ -41,11 +41,36 @@ export interface Pending {
 export interface DaemonStatus {
   version: string;
   uptime_seconds: number;
+  /** "required" once an administrator passphrase is set; "legacy" before. */
+  auth?: string;
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  status: number;
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
+  }
+}
+
+/** What to show when the daemon refuses us or cannot be reached. */
+export function describeAuthError(e: ApiError): { text: string; signIn: boolean } {
+  if (e.status === 401) {
+    // The signed-out page cannot know which sign-in mode the daemon is in, so it offers both.
+    return {
+      text: "You are signed out. Sign in with your administrator passphrase, or, if none is set, run `nomi dashboard` in a terminal and open the link it prints.",
+      signIn: true,
+    };
+  }
+  return { text: "Cannot reach the Nomi daemon. Is nomid running?", signIn: false };
+}
+
+/** Ends the session on the daemon, then goes to the sign-in page. */
+export async function signOut(): Promise<void> {
+  try {
+    await fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual" });
+  } finally {
+    window.location.assign("/login");
   }
 }
 

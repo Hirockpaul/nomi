@@ -16,11 +16,15 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"html"
 	"io/fs"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
+	"time"
+
+	"nomi/internal/auth"
 )
 
 //go:embed all:dist
@@ -76,9 +80,33 @@ func routeAllowed(method, path string) bool {
 	return false
 }
 
+// Authn is the administrator login the daemon provides (satisfied by
+// *auth.Service). While Configured() is true the dashboard signs people in with
+// the administrator passphrase and the cookie holds a session token; the
+// file-based sign-in link is refused, because that file sits next to anything
+// running as the same OS user. nil, or Configured() false, keeps the link flow.
+type Authn interface {
+	Configured() bool
+	Login(passphrase string) (token string, expires time.Time, err error)
+	ValidateSession(token string) bool
+	Logout(token string)
+}
+
 // Handler returns the dashboard handler. api is the daemon's router; port is
-// the TCP port we listen on (for the Host check).
-func Handler(api http.Handler, token string, port int) http.Handler {
+// the TCP port we listen on (for the Host check). authn may be nil.
+func Handler(api http.Handler, token string, port int, authn Authn) http.Handler {
+	required := func() bool { return authn != nil && authn.Configured() }
+	// session returns the credential in the cookie if it is valid for the current mode.
+	session := func(r *http.Request) (string, bool) {
+		c, err := r.Cookie(CookieName)
+		if err != nil {
+			return "", false
+		}
+		if required() {
+			return c.Value, authn.ValidateSession(c.Value)
+		}
+		return c.Value, tokenEqual(c.Value, token)
+	}
 	hosts := map[string]bool{
 		"127.0.0.1:" + itoa(port): true,
 		"localhost:" + itoa(port): true,
@@ -91,6 +119,14 @@ func Handler(api http.Handler, token string, port int) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if required() {
+			if _, ok := session(r); ok {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
+			writeLoginPage(w, "", http.StatusOK)
+			return
+		}
 		if !tokenEqual(r.URL.Query().Get("token"), token) {
 			http.Error(w, "invalid token. Run `nomi dashboard` to get a fresh link.", http.StatusUnauthorized)
 			return
@@ -99,12 +135,45 @@ func Handler(api http.Handler, token string, port int) http.Handler {
 			HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 24 * 3600})
 		http.Redirect(w, r, "/", http.StatusSeeOther) // drops the token from the address bar
 	})
+	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		if !required() {
+			http.Error(w, "no administrator passphrase is set; use the link from `nomi dashboard`", http.StatusBadRequest)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if err := r.ParseForm(); err != nil {
+			writeLoginPage(w, "Bad request.", http.StatusBadRequest)
+			return
+		}
+		tok, exp, err := authn.Login(r.PostFormValue("passphrase"))
+		switch {
+		case errors.Is(err, auth.ErrRateLimited):
+			w.Header().Set("Retry-After", "60")
+			writeLoginPage(w, "Too many attempts. Wait a minute and try again.", http.StatusTooManyRequests)
+			return
+		case err != nil:
+			writeLoginPage(w, "Wrong passphrase.", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: tok, Path: "/",
+			HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: exp})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(CookieName); err == nil && required() {
+			authn.Logout(c.Value)
+		}
+		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: "", Path: "/", MaxAge: -1,
+			HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	})
 	// A browser-reachable shell is deliberately not offered: the terminal is CLI-only.
 	mux.HandleFunc("/ws/", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"not available from the dashboard"}`, http.StatusForbidden)
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		if !authed(r, token) {
+		cred, ok := session(r)
+		if !ok {
 			http.Error(w, `{"error":"not signed in"}`, http.StatusUnauthorized)
 			return
 		}
@@ -115,12 +184,20 @@ func Handler(api http.Handler, token string, port int) http.Handler {
 		r2 := r.Clone(r.Context())
 		r2.Header.Del("Origin")
 		r2.Header.Del("X-Nomi-Actor") // the signed-in human is the admin
+		r2.Header.Del("Authorization")
+		if required() {
+			r2.Header.Set("Authorization", "Bearer "+cred) // the daemon verifies the session itself
+		}
 		api.ServeHTTP(w, r2)
 	})
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The page itself needs no secret (it holds none), but is only served
 		// to a signed-in browser so the sign-in hint is clear.
-		if !authed(r, token) {
+		if _, ok := session(r); !ok {
+			if required() {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
 			http.Error(w, "Not signed in. Run `nomi dashboard` and open the link it prints.", http.StatusUnauthorized)
 			return
 		}
@@ -132,11 +209,6 @@ func Handler(api http.Handler, token string, port int) http.Handler {
 	}))
 
 	return secure(hosts, port, mux)
-}
-
-func authed(r *http.Request, token string) bool {
-	c, err := r.Cookie(CookieName)
-	return err == nil && tokenEqual(c.Value, token)
 }
 
 func tokenEqual(a, b string) bool {
@@ -184,4 +256,21 @@ func itoa(n int) string {
 		b = append([]byte{digits[n%10]}, b...)
 	}
 	return string(b)
+}
+
+func writeLoginPage(w http.ResponseWriter, msg string, code int) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	note := ""
+	if msg != "" {
+		note = `<p role="alert" style="color:#fca5a5">` + html.EscapeString(msg) + `</p>`
+	}
+	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Nomi: sign in</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a1022;color:#e5e9f5;font:16px system-ui,sans-serif}
+form{width:min(22rem,90vw);display:grid;gap:.9rem}input,button{font:inherit;padding:.6rem .7rem;border-radius:.4rem;border:1px solid #3a4568;background:#111a33;color:inherit}
+button{background:#3b6cf6;border-color:#3b6cf6;cursor:pointer}h1{font-size:1.2rem;margin:0}small{color:#9aa6c8}</style></head>
+<body><form method="post" action="/login"><h1>Nomi administrator sign-in</h1>` + note + `
+<label>Passphrase<br><input type="password" name="passphrase" autocomplete="current-password" autofocus required></label>
+<button type="submit">Sign in</button><small>The passphrase you set with <code>nomi admin init</code>.</small></form></body></html>`))
 }

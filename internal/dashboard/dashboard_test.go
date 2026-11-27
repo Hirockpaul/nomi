@@ -51,7 +51,7 @@ func do(h http.Handler, c req) *httptest.ResponseRecorder {
 }
 
 func TestAuthRequiredEverywhereButLogin(t *testing.T) {
-	h := Handler(&fakeAPI{}, tok, port)
+	h := Handler(&fakeAPI{}, tok, port, nil)
 	for _, p := range []string{"/", "/assets/x.js", "/api/v1/agents", "/api/v1/audit"} {
 		if rec := do(h, req{method: "GET", path: p}); rec.Code != 401 {
 			t.Errorf("%s without a session: want 401 got %d", p, rec.Code)
@@ -75,7 +75,7 @@ func TestAuthRequiredEverywhereButLogin(t *testing.T) {
 }
 
 func TestLoginSetsStrictHttpOnlyCookieAndHidesToken(t *testing.T) {
-	h := Handler(&fakeAPI{}, tok, port)
+	h := Handler(&fakeAPI{}, tok, port, nil)
 	rec := do(h, req{method: "GET", path: "/login?token=" + tok})
 	if rec.Code != 303 || rec.Header().Get("Location") != "/" {
 		t.Fatalf("%d %q", rec.Code, rec.Header().Get("Location"))
@@ -87,7 +87,7 @@ func TestLoginSetsStrictHttpOnlyCookieAndHidesToken(t *testing.T) {
 }
 
 func TestHostHeaderMustBeLoopbackAddress(t *testing.T) {
-	h := Handler(&fakeAPI{}, tok, port)
+	h := Handler(&fakeAPI{}, tok, port, nil)
 	for _, host := range []string{"evil.example", "evil.example:7878", "127.0.0.1", "127.0.0.1:9999", "attacker.com:7878", "[::1]:7878", "0.0.0.0:7878"} {
 		if rec := do(h, req{method: "GET", path: "/api/v1/agents", host: host, cookie: true}); rec.Code != 403 {
 			t.Errorf("Host %q (DNS rebinding): want 403 got %d", host, rec.Code)
@@ -102,7 +102,7 @@ func TestHostHeaderMustBeLoopbackAddress(t *testing.T) {
 
 func TestCrossOriginRequestsRefused(t *testing.T) {
 	api := &fakeAPI{}
-	h := Handler(api, tok, port)
+	h := Handler(api, tok, port, nil)
 	cases := map[string]req{
 		"foreign origin":   {method: "POST", path: "/api/v1/agents/a/stop", origin: "http://evil.example", cookie: true},
 		"cross-site fetch": {method: "GET", path: "/api/v1/agents", site: "cross-site", cookie: true},
@@ -125,7 +125,7 @@ func TestCrossOriginRequestsRefused(t *testing.T) {
 
 func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 	api := &fakeAPI{}
-	h := Handler(api, tok, port)
+	h := Handler(api, tok, port, nil)
 	ok := []struct{ m, p string }{
 		{"GET", "/api/v1/agents"}, {"GET", "/api/v1/agents/a"}, {"GET", "/api/v1/agents/a/checkpoints"},
 		{"POST", "/api/v1/agents/a/start"}, {"POST", "/api/v1/agents/a/screenshot"},
@@ -160,7 +160,7 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 
 func TestForwardedRequestsAreAdminWithoutOrigin(t *testing.T) {
 	api := &fakeAPI{}
-	h := Handler(api, tok, port)
+	h := Handler(api, tok, port, nil)
 	do(h, req{method: "POST", path: "/api/v1/agents/a/stop", origin: "http://127.0.0.1:7878", cookie: true,
 		headers: map[string]string{"X-Nomi-Actor": "agent"}})
 	if len(api.got) != 1 {
@@ -172,7 +172,7 @@ func TestForwardedRequestsAreAdminWithoutOrigin(t *testing.T) {
 }
 
 func TestSecurityHeadersAndSPAFallback(t *testing.T) {
-	h := Handler(&fakeAPI{}, tok, port)
+	h := Handler(&fakeAPI{}, tok, port, nil)
 	rec := do(h, req{method: "GET", path: "/some/client/route", cookie: true})
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "<html") {
 		t.Fatalf("SPA fallback: %d", rec.Code)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, describeAuthError, signOut } from "./api";
 import { usePoll, useNow } from "./hooks";
 import { Approvals } from "./components/Approvals";
 import { Activity } from "./components/Activity";
@@ -56,15 +56,26 @@ export default function App() {
           {waiting.length > 0 && (
             <span className="rounded-full bg-amber-500 px-2 py-0.5 font-semibold text-slate-950">{waiting.length} waiting</span>
           )}
-          <span>{fatal ? "daemon unreachable" : status.data ? `nomid ${status.data.version}` : "connecting…"}</span>
+          <span>{fatal ? (fatal.status === 401 ? "signed out" : "daemon unreachable") : status.data ? `nomid ${status.data.version}` : "connecting…"}</span>
+          {status.data?.auth === "required" && !fatal && (
+            <button onClick={() => void signOut()} className="rounded border border-slate-700 px-2 py-0.5 text-slate-300 hover:bg-slate-800">
+              Sign out
+            </button>
+          )}
         </div>
       </header>
 
       {fatal && (
         <div role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-4 text-sm text-red-200">
-          {fatal.status === 401
-            ? "You are signed out. Run `nomi dashboard` in a terminal and open the link it prints."
-            : "Cannot reach the Nomi daemon. Is nomid running?"}
+          {describeAuthError(fatal).text}
+          {describeAuthError(fatal).signIn && (
+            <>
+              {" "}
+              <a href="/login" className="font-semibold underline">
+                Sign in
+              </a>
+            </>
+          )}
         </div>
       )}
 

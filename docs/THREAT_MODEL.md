@@ -81,9 +81,12 @@ malformed credential; rotation takes effect on the next request; response
 headers that echo the credential back are stripped.
 
 Residual risks:
-- **Secrets at rest are plaintext files** protected by OS permissions, not
-  encrypted, and the proxy container can read the whole secrets directory. Anyone
-  with your OS account can read them. (A keyring-backed store is future work.)
+- **Until `nomi secret init` is run, secrets at rest are plaintext files**
+  protected only by OS permissions (the daemon warns at startup and
+  `nomi secret status` says so). After it they are AES-256-GCM sealed (see
+  "Secret storage"). Either way the proxy container can read the whole staged
+  secrets directory, and anyone who controls your OS account while the vault is
+  unlocked can read it too.
 - **Reflection.** Only response *headers* are scrubbed. An allowed host that
   echoes request headers into the response *body* (for example a debugging
   endpoint) hands the credential to the agent. Do not allow such hosts together
@@ -129,14 +132,115 @@ state (use checkpoints first). Limits: 4 terminals per agent (daemon) and 8 per 
 runtimes). A human at a terminal can read any secret that is present in the computer;
 injected credentials are not (they never enter it).
 
+## Identity and authority (Security Hardening milestone)
+
+Two kinds of credential, both required once `nomi admin init` has run:
+
+- **Administrator session** (`nmi_s_...`): obtained by logging in with the
+  administrator passphrase (argon2id hash on disk, never the passphrase). In
+  memory only; idle timeout 15 min, absolute 8 h; ended by logout or passphrase
+  change. Login is throttled (5 failures per minute, *even for the correct
+  passphrase* during the window, so a brute-force attempt cannot win by luck of
+  timing). The CLI keeps the session in `$XDG_RUNTIME_DIR` (a per-login tmpfs),
+  the dashboard in an HttpOnly, SameSite=Strict cookie.
+- **Agent token** (`nmi_a_...`): issued by an administrator for ONE computer.
+  Only its SHA-256 is stored; shown once; revocable; deleted with the computer.
+  It reaches only that computer's agent-facing actions, with that computer's
+  policy, approvals and audit. Every administrator endpoint answers 403 to it,
+  and a token for computer A is refused on computer B.
+
+`X-Nomi-Actor` is not trusted in authenticated mode. A bearer token that fails
+verification is refused outright, even in legacy mode (no silent downgrade).
+Credentials never appear in the audit log (they are redacted by pattern as a
+second line of defence; only token *ids* are logged).
+
+Approvals: the web dashboard (signed in with the passphrase) and the CLI
+(`nomi approve|deny`, `nomi approvals watch`, an administrator session) are the
+two approval paths. An agent token cannot decide approvals.
+
+## Secret storage (encrypted at rest)
+
+`nomi secret init` creates a random 256-bit master key and seals every secret
+with AES-256-GCM (random nonce per file; the secret's name is authenticated, so a
+sealed file cannot be moved to another name; any bit flip is detected). The
+master key is stored only wrapped: by a passphrase slot (argon2id) and by a
+recovery slot (a random recovery key printed once, to be kept off this machine).
+The unwrapped key lives in the daemon's memory, and optionally in the OS keyring
+(`nomi secret keyring on`, via `secret-tool`; *not available on the development
+machine, so that path is covered only by a fake-keyring test*). After a restart
+the vault is locked until `nomi unlock` (or the keyring unlocks it).
+
+The egress proxy has to read values, so decrypted copies are staged in a
+directory that must be tmpfs (`$XDG_RUNTIME_DIR/nomi-<uid>-<hash>/secrets`,
+mode 0700; startup refuses a non-RAM filesystem). Locking the vault, or stopping
+the daemon, removes them. Credential injection pauses while locked and fails
+closed. Migration from plaintext files seals them and overwrites then deletes the
+plaintext (best effort on journaling/SSD filesystems). Nothing about keys, the
+passphrase or recovery key is logged; unlock attempts are throttled.
+
+Limits: a process that can read the daemon's memory, or the staged tmpfs files
+while the vault is unlocked, can read secrets (same-OS-user caveat above). The
+unlock passphrase protects data at rest (stolen disk, stolen backup), not a
+live compromised host.
+
+## Backups
+
+`nomi backup init` creates an X25519 keypair. The public half stays on the
+machine, so the daemon can back up unattended without holding any secret that
+opens a backup; the private half (the *backup key*, `NBK-...`) is printed once
+and must be kept off the machine and away from the backups. Each backup is
+`gzip(tar)` encrypted in 64 KiB AES-256-GCM chunks under a random data key
+wrapped to the public key; chunks are bound to the header and carry a
+final-chunk flag, so bit flips, reordering, truncation and appended data are all
+detected. A manifest of per-file SHA-256 is verified on every restore. A
+`.sha256` sidecar lets storage corruption be caught without the key.
+
+Included: config, policies, auth state, sealed secrets and their key slots, the
+per-agent egress CA keys, the audit log, checkpoints, workspaces and browser
+profiles (Docker) or VM disks (Firecracker), and an agent list. If the vault is
+unlocked at backup time its master key is carried inside the encrypted archive,
+so the backup key alone recovers everything: restore asks for a NEW secrets
+passphrase and issues a NEW recovery key. Not included: runtime sockets, session
+files, the Firecracker binary/kernel/base images (reinstallable), and for Docker
+computers their own system disk (only workspace and browser profile).
+
+Restore is offline, refuses a non-empty destination, never follows symlinks,
+rejects absolute/`..`/device/hard-link entries, and removes partial output on
+any failure. It was exercised end to end (backup, corrupted copy, wrong key,
+restore into a new directory, new daemon, vault unlocked with the new
+passphrase, workspace intact, audit chain intact).
+
+Limits: the backup is only as safe as the backup key; anyone with a backup AND
+the key reads everything (including CA private keys and the vault master key).
+The audit log in an older backup is a valid chain, so restoring it rolls the log
+back (truncation is not detectable, see above). Backups taken with computers
+running and `--no-freeze` can capture files mid-write. Retention keeps the newest
+N plus anything younger than D days; external destinations are plain directories
+(use a mounted share, or sync the encrypted files with a tool of your choice;
+they are safe to store anywhere without the key).
+
 ## Known limits (read these)
 
-- **No authentication of the actor.** By decision, single-computer Docker mode
-  has no agent tokens. `X-Nomi-Actor: agent` is set by `nomi mcp`; it is not a
-  credential. Any process running as the same OS user can reach the socket and
-  call the API *as admin* (which skips agent policy). Do not run untrusted code
-  as your user on the host. Real separation needs per-agent credentials (needed
-  for multi-agent, TCP, or remote use).
+- **Legacy mode has no authentication of the actor.** Until an administrator
+  passphrase is set (`nomi admin init`), the daemon is in *legacy mode*: access
+  is gated only by the owner-only socket, `X-Nomi-Actor: agent` is a label (not a
+  credential), and any process running as your OS user is a full administrator.
+  `nomi status` and the daemon log warn about this. Once a passphrase exists the
+  header is ignored and every request needs a credential (see "Identity and
+  authority" below). Do not run untrusted code as your user in legacy mode.
+- **Same OS user, same trust.** Even in authenticated mode, a process running as
+  the user who owns `~/.nomi` can read the data directory directly (policies,
+  the audit log, sealed secrets, `auth/admin.json`) and can stop or replace
+  `nomid`. Real separation needs the daemon to run as its own OS user
+  (`deployments/systemd/nomid.service`, `scripts/install-service.sh`, *written
+  but not tested on a real systemd host*) so administrators and agents' hosts
+  reach it only through the socket.
+- **`exec.allow` is strict, `exec.deny` is not.** A wildcard allow rule never
+  admits a command line containing shell control characters (`; & | ` $ ( ) < >`
+  or a newline), because `git *` would otherwise admit `git status; curl x | sh`.
+  File-path rules are matched on a canonical, workspace-relative spelling. Both
+  are covered by adversarial tests. Deny rules and approval patterns remain
+  best effort (next item).
 - **Exec patterns are best effort.** `exec.deny` and `approval_required`
   match command *text*; an agent can obfuscate (`r""m -rf`, variables, scripts
   it wrote earlier). They catch honest mistakes and naive injections, not a
@@ -165,6 +269,19 @@ injected credentials are not (they never enter it).
   and hostnames the agent contacted.
 
 ## Verified by tests (see `go test ./...`)
+
+Adversarial catalogue (`internal/*/adversarial_test.go`, `internal/auth`,
+`internal/backup`, `internal/secrets`): shell-chaining past an allow rule; action
+name spoofing; glob/regex confusion; policy documents with unknown or malicious
+keys; internal addresses in every disguise (IPv4-mapped, NAT64, 6to4, Teredo,
+zoned link-local, cloud metadata); 20,000 generated hostile file paths never
+escape the workspace; forged, revoked and cross-computer credentials; brute-force
+throttling; sealed-file swapping and tampering; backup bit flips, truncation,
+appended data, chunk swapping, wrong key, and hostile archives (traversal,
+symlink parents, hard links, devices). Findings fixed while writing them:
+shell-chaining past `exec.allow`, non-canonical file paths dodging approval rules,
+and IPv4-compatible / 6to4 / Teredo / site-local / zoned IPv6 addresses slipping
+past the egress block list.
 
 Direct internet is unreachable; empty allowlist denies everything; allowlist
 changes apply live; wrong port and non-listed hosts are blocked; 169.254.169.254
