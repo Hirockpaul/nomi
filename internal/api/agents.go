@@ -1,0 +1,438 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"nomi/internal/agent"
+	"nomi/internal/approval"
+	"nomi/internal/audit"
+	"nomi/internal/guard"
+	"nomi/internal/guest"
+	"nomi/internal/policy"
+	"nomi/internal/runtime"
+	"nomi/internal/secrets"
+)
+
+const maxBody = 1 << 20
+
+// CreateCheckpointRequest is the body of POST /api/v1/agents/{name}/checkpoints.
+type CreateCheckpointRequest struct {
+	Name string `json:"name,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+// RollbackRequest is the body of POST /api/v1/agents/{name}/rollback.
+type RollbackRequest struct {
+	Checkpoint string `json:"checkpoint"`
+	NoBackup   bool   `json:"no_backup,omitempty"`
+}
+
+// CreateAgentRequest is the body of POST /api/v1/agents.
+type CreateAgentRequest struct {
+	Name string `json:"name"`
+}
+
+// ActorHeader identifies who is calling. Absent means the human admin (CLI).
+// The MCP server sets "agent", which subjects calls to the agent's policy.
+// It is NOT authentication: see docs/THREAT_MODEL.md.
+const (
+	ActorHeader = "X-Nomi-Actor"
+	ActorAgent  = "agent"
+)
+
+func actorOf(r *http.Request) (guard.Actor, bool) {
+	switch r.Header.Get(ActorHeader) {
+	case "", string(guard.Admin):
+		return guard.Admin, true
+	case string(guard.Agent):
+		return guard.Agent, true
+	}
+	return "", false
+}
+
+// admin wraps a handler that agents may never call.
+func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := actorOf(r)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + ActorHeader})
+			return
+		}
+		if actor == guard.Agent {
+			if s.deps.Audit != nil {
+				_, _ = s.deps.Audit.Append(audit.Event{Actor: "agent", Agent: r.PathValue("name"), Action: "admin:" + r.Method + " " + r.URL.Path, Result: "denied", Detail: "operation not available to agents"})
+			}
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "denied: this operation is not available to agents"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+// authorize runs the guard for an agent-capable operation. It writes the
+// response and returns false when the operation must not proceed.
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, arg string) bool {
+	if s.deps.Guard == nil {
+		return true
+	}
+	actor, ok := actorOf(r)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid " + ActorHeader})
+		return false
+	}
+	err := s.deps.Guard.Authorize(r.Context(), actor, r.PathValue("name"), action, arg)
+	if err == nil {
+		return true
+	}
+	var de *guard.DeniedError
+	code := http.StatusInternalServerError
+	if errors.As(err, &de) {
+		code = http.StatusForbidden
+	}
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+	return false
+}
+
+// execLine renders argv as the command line policies are matched against.
+func execLine(argv []string) string {
+	if len(argv) == 3 && (argv[0] == "sh" || argv[0] == "bash") && argv[1] == "-c" {
+		return argv[2]
+	}
+	return strings.Join(argv, " ")
+}
+
+func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/agents", s.admin(s.createAgent))
+	mux.HandleFunc("GET /api/v1/agents", s.admin(s.listAgents))
+	mux.HandleFunc("GET /api/v1/agents/{name}", s.admin(s.getAgent))
+	mux.HandleFunc("DELETE /api/v1/agents/{name}", s.admin(s.deleteAgent))
+	mux.HandleFunc("POST /api/v1/agents/{name}/start", s.admin(s.lifecycle(s.agents.Start)))
+	mux.HandleFunc("POST /api/v1/agents/{name}/stop", s.admin(s.lifecycle(s.agents.Stop)))
+	mux.HandleFunc("POST /api/v1/agents/{name}/restart", s.admin(s.lifecycle(s.agents.Restart)))
+
+	// Agent-capable operations: policy, approval and audit apply to actor=agent.
+	mux.HandleFunc("POST /api/v1/agents/{name}/exec", s.exec)
+	mux.HandleFunc("POST /api/v1/agents/{name}/screenshot", s.screenshot)
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/read", guestOp(s, s.agents.ReadFile, func(r guest.FileReadRequest) (string, string) { return "read_file", r.Path }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/write", guestOp(s, s.agents.WriteFile, func(r guest.FileWriteRequest) (string, string) { return "write_file", r.Path }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/files/list", guestOp(s, s.agents.ListFiles, func(r guest.FileListRequest) (string, string) { return "list_files", r.Path }))
+	mux.HandleFunc("POST /api/v1/agents/{name}/browser", guestOp(s, s.agents.Browser, func(r guest.BrowserRequest) (string, string) {
+		arg := r.URL
+		if arg == "" {
+			arg = r.Selector
+		}
+		return "browser_" + r.Action, arg
+	}))
+	mux.HandleFunc("GET /api/v1/agents/{name}/checkpoints", s.listCheckpoints)
+	mux.HandleFunc("POST /api/v1/agents/{name}/checkpoints", s.createCheckpoint)
+	mux.HandleFunc("POST /api/v1/agents/{name}/rollback", s.rollback)
+	mux.HandleFunc("DELETE /api/v1/agents/{name}/checkpoints/{id}", s.admin(s.deleteCheckpoint))
+
+	mux.HandleFunc("GET /api/v1/agents/{name}/policy", s.admin(s.getPolicy))
+	mux.HandleFunc("PUT /api/v1/agents/{name}/policy", s.admin(s.setPolicy))
+	mux.HandleFunc("GET /api/v1/approvals", s.admin(s.listApprovals))
+	mux.HandleFunc("POST /api/v1/approvals/{id}/approve", s.admin(s.decideApproval(true)))
+	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
+	mux.HandleFunc("GET /ws/v1/agents/{name}/terminal", s.admin(s.terminal))
+	mux.HandleFunc("GET /api/v1/secrets", s.admin(s.listSecrets))
+	mux.HandleFunc("PUT /api/v1/secrets/{name}", s.admin(s.setSecret))
+	mux.HandleFunc("DELETE /api/v1/secrets/{name}", s.admin(s.deleteSecret))
+	mux.HandleFunc("GET /api/v1/audit", s.admin(s.listAudit))
+	mux.HandleFunc("GET /api/v1/audit/verify", s.admin(s.verifyAudit))
+}
+
+// guestOp adapts a typed manager method into an authorized HTTP handler.
+// meta names the policy action and its main argument for a given request.
+func guestOp[Req, Resp any](s *Server, f func(context.Context, string, Req) (Resp, error), meta func(Req) (string, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req Req
+		if !decode(w, r, &req) {
+			return
+		}
+		action, arg := meta(req)
+		if !s.authorize(w, r, action, arg) {
+			return
+		}
+		resp, err := f(r.Context(), r.PathValue("name"), req)
+		respond(w, http.StatusOK, resp, err)
+	}
+}
+
+func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
+	var req CreateAgentRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	a, err := s.agents.Create(r.Context(), req.Name)
+	respond(w, http.StatusCreated, a, err)
+}
+
+func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
+	as, err := s.agents.List(r.Context())
+	if as == nil {
+		as = []agent.Agent{}
+	}
+	respond(w, http.StatusOK, as, err)
+}
+
+func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
+	a, err := s.agents.Get(r.Context(), r.PathValue("name"))
+	respond(w, http.StatusOK, a, err)
+}
+
+func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
+	purge := r.URL.Query().Get("purge") == "true"
+	err := s.agents.Delete(r.Context(), r.PathValue("name"), purge)
+	respond(w, http.StatusOK, map[string]bool{"deleted": true, "purged": purge}, err)
+}
+
+func (s *Server) lifecycle(f func(ctx context.Context, name string) (agent.Agent, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a, err := f(r.Context(), r.PathValue("name"))
+		respond(w, http.StatusOK, a, err)
+	}
+}
+
+func (s *Server) exec(w http.ResponseWriter, r *http.Request) {
+	var req guest.ExecRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if !s.authorize(w, r, "exec", execLine(req.Argv)) {
+		return
+	}
+	resp, err := s.agents.Exec(r.Context(), r.PathValue("name"), req)
+	respond(w, http.StatusOK, resp, err)
+}
+
+func (s *Server) screenshot(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r, "screenshot", "") {
+		return
+	}
+	png, err := s.agents.Screenshot(r.Context(), r.PathValue("name"))
+	if err != nil {
+		respond(w, 0, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(png)
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body: " + err.Error()})
+		return false
+	}
+	return true
+}
+
+func respond(w http.ResponseWriter, okCode int, v any, err error) {
+	if err == nil {
+		writeJSON(w, okCode, v)
+		return
+	}
+	var ge *runtime.GuestError
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, agent.ErrInvalid), errors.As(err, &ge):
+		code = http.StatusBadRequest
+	case errors.Is(err, runtime.ErrNotFound), errors.Is(err, agent.ErrCheckpointNotFound):
+		code = http.StatusNotFound
+	case errors.Is(err, runtime.ErrExists), errors.Is(err, agent.ErrCheckpointExists), errors.Is(err, agent.ErrNotRunning), errors.Is(err, agent.ErrNoImage):
+		code = http.StatusConflict
+	}
+	msg := err.Error()
+	if errors.Is(err, runtime.ErrNotFound) {
+		msg = "agent not found"
+	}
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func (s *Server) listCheckpoints(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(w, r, "list_checkpoints", "") {
+		return
+	}
+	cps, err := s.agents.ListCheckpoints(r.Context(), r.PathValue("name"))
+	respond(w, http.StatusOK, cps, err)
+}
+
+func (s *Server) createCheckpoint(w http.ResponseWriter, r *http.Request) {
+	var req CreateCheckpointRequest
+	if r.ContentLength != 0 && !decode(w, r, &req) {
+		return
+	}
+	if !s.authorize(w, r, "checkpoint", req.Name) {
+		return
+	}
+	cp, err := s.agents.Checkpoint(r.Context(), r.PathValue("name"), req.Name, req.Note)
+	respond(w, http.StatusCreated, cp, err)
+}
+
+func (s *Server) deleteCheckpoint(w http.ResponseWriter, r *http.Request) {
+	err := s.agents.DeleteCheckpoint(r.Context(), r.PathValue("name"), r.PathValue("id"))
+	respond(w, http.StatusOK, map[string]bool{"deleted": true}, err)
+}
+
+func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
+	var req RollbackRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if !s.authorize(w, r, "rollback", req.Checkpoint) {
+		return
+	}
+	res, err := s.agents.Rollback(r.Context(), r.PathValue("name"), req.Checkpoint, req.NoBackup)
+	respond(w, http.StatusOK, res, err)
+}
+
+// PolicyDoc carries a policy as YAML text.
+type PolicyDoc struct {
+	Policy string `json:"policy"`
+}
+
+func (s *Server) getPolicy(w http.ResponseWriter, r *http.Request) {
+	p, err := s.agents.GetPolicy(r.Context(), r.PathValue("name"))
+	if err != nil {
+		respond(w, 0, nil, err)
+		return
+	}
+	b, err := policy.Marshal(p)
+	respond(w, http.StatusOK, PolicyDoc{Policy: string(b)}, err)
+}
+
+func (s *Server) setPolicy(w http.ResponseWriter, r *http.Request) {
+	var doc PolicyDoc
+	if !decode(w, r, &doc) {
+		return
+	}
+	_, err := s.agents.SetPolicy(r.Context(), r.PathValue("name"), []byte(doc.Policy))
+	if err == nil && s.deps.Audit != nil {
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: r.PathValue("name"), Action: "policy_set", Result: "allowed"})
+	}
+	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
+func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
+	if s.deps.Approvals == nil {
+		writeJSON(w, http.StatusOK, []approval.Pending{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.Approvals.List())
+}
+
+func (s *Server) decideApproval(approve bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := s.deps.Approvals.Decide(r.PathValue("id"), approve)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		res := "rejected"
+		if approve {
+			res = "approved"
+		}
+		_, _ = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: p.Agent, Action: "approval_decision", Result: res, Approval: p.ID, Detail: p.Action})
+		writeJSON(w, http.StatusOK, map[string]string{"id": p.ID, "result": res})
+	}
+}
+
+func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	evs, err := audit.Read(s.deps.Audit.Path(), r.URL.Query().Get("agent"), limit)
+	if evs == nil {
+		evs = []audit.Event{}
+	}
+	respond(w, http.StatusOK, evs, err)
+}
+
+// AuditVerify is returned by GET /api/v1/audit/verify.
+type AuditVerify struct {
+	OK     bool   `json:"ok"`
+	Events uint64 `json:"events"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (s *Server) verifyAudit(w http.ResponseWriter, _ *http.Request) {
+	n, err := s.deps.Audit.Verify()
+	v := AuditVerify{OK: err == nil, Events: n}
+	if err != nil {
+		v.Error = err.Error()
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// SecretInfo describes a secret without its value.
+type SecretInfo struct {
+	secrets.Meta
+	UsedBy []string `json:"used_by"`
+}
+
+// SecretValue is the body of PUT /api/v1/secrets/{name}.
+type SecretValue struct {
+	Value string `json:"value"`
+}
+
+func (s *Server) usedBy(name string) []string {
+	out := []string{}
+	for _, agent := range s.deps.Policies.Agents() {
+		if p, err := s.deps.Policies.Load(agent); err == nil {
+			for _, ref := range p.SecretRefs() {
+				if ref == name {
+					out = append(out, agent)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) listSecrets(w http.ResponseWriter, _ *http.Request) {
+	metas, err := s.deps.Secrets.List()
+	out := make([]SecretInfo, 0, len(metas))
+	for _, m := range metas {
+		out = append(out, SecretInfo{Meta: m, UsedBy: s.usedBy(m.Name)})
+	}
+	respond(w, http.StatusOK, out, err)
+}
+
+func (s *Server) setSecret(w http.ResponseWriter, r *http.Request) {
+	var v SecretValue
+	if !decode(w, r, &v) {
+		return
+	}
+	name := r.PathValue("name")
+	err := s.deps.Secrets.Set(name, []byte(v.Value))
+	if errors.Is(err, secrets.ErrInvalid) {
+		err = fmt.Errorf("%w: %v", agent.ErrInvalid, err)
+	}
+	if err == nil {
+		// Name only. The value is never logged.
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Action: "secret_set", Result: "allowed", Detail: name})
+	}
+	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
+func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if users := s.usedBy(name); len(users) > 0 && r.URL.Query().Get("force") != "true" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("secret %s is used by the policy of: %s (pass force to delete anyway; their requests will then fail)", name, strings.Join(users, ", "))})
+		return
+	}
+	err := s.deps.Secrets.Delete(name)
+	if errors.Is(err, secrets.ErrNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "secret not found"})
+		return
+	}
+	if err == nil {
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Action: "secret_delete", Result: "allowed", Detail: name})
+	}
+	respond(w, http.StatusOK, map[string]bool{"deleted": true}, err)
+}

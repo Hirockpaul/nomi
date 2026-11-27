@@ -1,0 +1,46 @@
+# Example Nomi agent policy. Apply with:  nomi policy set <agent> -f configs/policy.example.yaml
+# Default-deny: an action not listed under `actions` is refused.
+
+actions:
+  - exec
+  - read_file
+  - write_file
+  - list_files
+  - screenshot
+  - browser_navigate
+  - browser_text
+  - browser_click
+  - browser_type
+  - checkpoint
+  - list_checkpoints
+  - rollback
+
+exec:
+  # If set, only command lines matching one of these globs may run.
+  # allow: ["git *", "python3 *", "ls*", "cat *"]
+  # Matching command lines are refused. Best effort only (see docs/THREAT_MODEL.md).
+  deny: ["*sudo *"]
+
+network:
+  # Hosts the agent may reach through the egress proxy. Empty = no network.
+  # "example.com" matches only that host; "*.example.com" matches its subdomains.
+  allow: [github.com, "*.githubusercontent.com", "*.python.org", pypi.org, files.pythonhosted.org]
+  # Destination ports (default 80 and 443).
+  # ports: [443]
+
+  # Credential injection: the egress proxy adds this header to HTTPS requests to
+  # the host, so the agent never sees the secret. Create the secret first:
+  #   printf '%s' "$TOKEN" | nomi secret set GITHUB_TOKEN
+  # The host must be listed exactly in `allow` above. Anything the agent sends
+  # in the same header is replaced.
+  # inject:
+  #   - host: github.com
+  #     header: Authorization
+  #     value: "Bearer {{secret:GITHUB_TOKEN}}"
+
+# A human must approve these before they run. "action" or "action:pattern".
+approval_required:
+  - rollback
+  - "exec:*rm -r*"
+  - "exec:*mkfs*"
+  - "exec:*dd if=*"

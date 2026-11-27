@@ -1,0 +1,8 @@
+bin/
+build/
+spike/shot.png
+*.png
+web/node_modules/
+web/dist/
+.claude/
+*.log
