@@ -30,11 +30,24 @@ type fakeGuest struct {
 	resizes [][2]int
 	closed  int
 	queries []url.Values
+	screen  [][]byte // when set, the guest is a screen stream sending these pictures
 }
 
 func (g *fakeGuest) serve(c net.Conn) {
 	defer func() { g.mu.Lock(); g.closed++; g.mu.Unlock() }()
 	defer c.Close()
+	if len(g.screen) > 0 {
+		for _, img := range g.screen {
+			if guest.WriteFrame(c, guest.FrameImage, img) != nil {
+				return
+			}
+		}
+		for { // then idle until the daemon hangs up
+			if _, _, err := guest.ReadFrame(c); err != nil {
+				return
+			}
+		}
+	}
 	for {
 		typ, p, err := guest.ReadFrame(c)
 		if err != nil {

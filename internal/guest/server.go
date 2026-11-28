@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -28,12 +29,18 @@ type Server struct {
 	handler   http.Handler
 	screenCmd []string
 	ptyCount  int32 // open interactive terminals
+	// frameCmd builds the command that prints one JPEG of the screen (tests replace it).
+	frameCmd    func(quality int) []string
+	screenCount int32 // open screen streams
 }
 
 // NewServer returns a Server working in workdir on the given X display.
 func NewServer(log *slog.Logger, workdir, display string) *Server {
 	s := &Server{Log: log, Workdir: workdir, Display: display, cdpAddr: DefaultCDPAddr,
-		screenCmd: []string{"import", "-window", "root", "png:-"}}
+		screenCmd: []string{"import", "-window", "root", "png:-"},
+		frameCmd: func(q int) []string {
+			return []string{"import", "-window", "root", "-quality", strconv.Itoa(q), "jpeg:-"}
+		}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/ping", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("POST /v1/exec", s.exec)
@@ -43,6 +50,7 @@ func NewServer(log *slog.Logger, workdir, display string) *Server {
 	mux.HandleFunc("POST /v1/files/list", s.fileList)
 	mux.HandleFunc("POST /v1/browser", s.browser)
 	mux.HandleFunc("POST /v1/pty", s.pty)
+	mux.HandleFunc("POST /v1/screen", s.screen)
 	s.handler = http.MaxBytesHandler(mux, 1<<20)
 	return s
 }

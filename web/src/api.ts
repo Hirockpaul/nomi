@@ -96,6 +96,10 @@ async function request(method: string, path: string): Promise<Response> {
 const json = async <T,>(method: string, path: string) => (await request(method, path)).json() as Promise<T>;
 const enc = encodeURIComponent;
 
+/** URL of the live (MJPEG) view of a computer; an <img> can show it directly. */
+export const screenUrl = (n: string, fps = 5, quality = 55) =>
+  `/api/v1/agents/${enc(n)}/screen?fps=${fps}&quality=${quality}`;
+
 export const api = {
   status: () => json<DaemonStatus>("GET", "/api/v1/status"),
   agents: () => json<Agent[]>("GET", "/api/v1/agents"),

@@ -128,7 +128,7 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 	h := Handler(api, tok, port, nil)
 	ok := []struct{ m, p string }{
 		{"GET", "/api/v1/agents"}, {"GET", "/api/v1/agents/a"}, {"GET", "/api/v1/agents/a/checkpoints"},
-		{"POST", "/api/v1/agents/a/start"}, {"POST", "/api/v1/agents/a/screenshot"},
+		{"POST", "/api/v1/agents/a/start"}, {"POST", "/api/v1/agents/a/screenshot"}, {"GET", "/api/v1/agents/a/screen?fps=5&quality=55"},
 		{"GET", "/api/v1/audit?agent=a&limit=50"}, {"GET", "/api/v1/monitor?window=3600"}, {"GET", "/api/v1/approvals"},
 		{"POST", "/api/v1/approvals/deadbeef/approve"}, {"POST", "/api/v1/approvals/deadbeef/deny"},
 	}
@@ -142,7 +142,8 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 		{"POST", "/api/v1/agents/a/browser"}, {"POST", "/api/v1/agents/a/rollback"}, {"POST", "/api/v1/agents/a/checkpoints"},
 		{"DELETE", "/api/v1/agents/a/checkpoints/x"}, {"PUT", "/api/v1/agents/a/policy"}, {"GET", "/api/v1/agents/a/policy"},
 		{"DELETE", "/api/v1/agents/a"}, {"POST", "/api/v1/agents"}, {"GET", "/api/v1/audit/verify"},
-		{"GET", "/ws/v1/agents/a/terminal"},
+		{"GET", "/ws/v1/agents/a/terminal"}, {"POST", "/api/v1/agents/a/screen"}, {"GET", "/api/v1/agents/a/screen/input"},
+		{"GET", "/api/v1/agents/a/screen/../exec"},
 		{"POST", "/api/v1/approvals/not-hex!/approve"}, {"GET", "/api/v1/agents/../audit"}, {"GET", "/api/v1/agents/A"},
 		{"POST", "/api/v1/agents/a/start/../exec"}, {"GET", "/api/v1/unknown"},
 	}

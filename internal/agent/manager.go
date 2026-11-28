@@ -482,3 +482,21 @@ func (m *Manager) OpenTerminal(ctx context.Context, name string, cols, rows int,
 		"cols": {strconv.Itoa(cols)}, "rows": {strconv.Itoa(rows)}, "term": {term},
 	})
 }
+
+// OpenScreen opens a live, read-only stream of the computer's display and
+// returns the framed stream (guest.FrameImage frames, one JPEG each). Closing
+// it ends the capture.
+func (m *Manager) OpenScreen(ctx context.Context, name string, fps, quality int) (io.ReadWriteCloser, error) {
+	if fps < 1 || fps > guest.MaxScreenFPS {
+		return nil, fmt.Errorf("%w: fps must be 1..%d", ErrInvalid, guest.MaxScreenFPS)
+	}
+	if quality < 10 || quality > 90 {
+		return nil, fmt.Errorf("%w: quality must be 10..90", ErrInvalid)
+	}
+	if err := m.requireRunning(ctx, name); err != nil {
+		return nil, err
+	}
+	return m.rt.Stream(ctx, name, "screen", url.Values{
+		"fps": {strconv.Itoa(fps)}, "quality": {strconv.Itoa(quality)},
+	})
+}

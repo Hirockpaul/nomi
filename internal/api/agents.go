@@ -98,6 +98,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/approvals/{id}/approve", s.admin(s.decideApproval(true)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
 	mux.HandleFunc("GET /ws/v1/agents/{name}/terminal", s.admin(s.terminal))
+	mux.HandleFunc("GET /api/v1/agents/{name}/screen", s.admin(s.screen))
 	mux.HandleFunc("POST /api/v1/agents/{name}/tokens", s.admin(s.createToken))
 	mux.HandleFunc("GET /api/v1/agents/{name}/tokens", s.admin(s.listTokens))
 	mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.admin(s.revokeToken))

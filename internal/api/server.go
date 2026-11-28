@@ -51,6 +51,7 @@ type Server struct {
 	deps    Deps
 	mux     *http.ServeMux
 	terms   termCounter
+	screens screenCounter
 	mon     monitorCache
 	group   string
 }

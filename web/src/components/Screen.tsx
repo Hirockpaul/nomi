@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Agent } from "../api";
+import { api, screenUrl, type Agent } from "../api";
 import { ago } from "../format";
 import { Button, Panel } from "./ui";
 
@@ -11,6 +11,11 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
   const [at, setAt] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const urlRef = useRef<string | null>(null);
+  // "stream": the daemon pushes pictures (about 5 per second); "poll": one
+  // screenshot every 2 s. Streaming is tried first and polling is the fallback.
+  const [mode, setMode] = useState<"stream" | "poll">("stream");
+  const [streaming, setStreaming] = useState(false);
+  const [visible, setVisible] = useState(document.visibilityState === "visible");
 
   const running = agent.state === "running";
 
@@ -18,10 +23,18 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
     setUrl(null);
     setAt(null);
     setErr(null);
+    setMode("stream");
+    setStreaming(false);
   }, [agent.name]);
 
   useEffect(() => {
-    if (!running || !live) return;
+    const on = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+
+  useEffect(() => {
+    if (!running || !live || mode !== "poll") return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -49,7 +62,7 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
       stop = true;
       clearTimeout(timer);
     };
-  }, [agent.name, running, live]);
+  }, [agent.name, running, live, mode]);
 
   useEffect(
     () => () => {
@@ -63,7 +76,13 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
       title="Live computer"
       right={
         <div className="flex items-center gap-3 text-xs text-slate-400">
-          {running && at && <span className="tabular-nums">updated {ago(at, now)}</span>}
+          {running && live && mode === "stream" && streaming && (
+            <span className="flex items-center gap-1.5 text-emerald-400">
+              <span className="size-2 rounded-full bg-emerald-400" aria-hidden="true" />
+              Streaming
+            </span>
+          )}
+          {running && live && mode === "poll" && at && <span className="tabular-nums">snapshot {ago(at, now)}</span>}
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} className="accent-emerald-500" />
             Live
@@ -73,7 +92,23 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
     >
       <div className="p-3">
         <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border border-slate-800 bg-black">
-          {running && url ? (
+          {running && live && mode === "stream" && visible ? (
+            <img
+              key={agent.name}
+              src={screenUrl(agent.name)}
+              alt={`Live screen of ${agent.name}`}
+              className="size-full object-contain"
+              onLoad={() => {
+                setStreaming(true);
+                setErr(null);
+              }}
+              onError={() => {
+                // the stream could not start (or dropped): fall back to snapshots
+                setStreaming(false);
+                setMode("poll");
+              }}
+            />
+          ) : running && url && mode === "poll" ? (
             <img src={url} alt={`Screen of ${agent.name}`} className="size-full object-contain" />
           ) : (
             <div className="grid size-full place-items-center p-6 text-center">
@@ -98,6 +133,14 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
           )}
         </div>
         {running && !live && <p className="mt-2 text-xs text-slate-500">Live view is paused.</p>}
+        {running && live && mode === "poll" && (
+          <p className="mt-2 text-xs text-slate-500">
+            Live streaming is not available here, showing a snapshot every {REFRESH_MS / 1000} s.{" "}
+            <button type="button" className="underline" onClick={() => setMode("stream")}>
+              Try streaming again
+            </button>
+          </p>
+        )}
       </div>
     </Panel>
   );

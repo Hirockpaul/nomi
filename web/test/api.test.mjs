@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, ApiError, describeAuthError } from "../src/api.ts";
+import { api, ApiError, describeAuthError, screenUrl } from "../src/api.ts";
 
 function mockFetch(handler) {
   const calls = [];
@@ -49,4 +49,10 @@ test("a signed-out 401 offers sign-in; an unreachable daemon does not", () => {
   const down = describeAuthError(new ApiError(0, "x"));
   assert.equal(down.signIn, false);
   assert.match(down.text, /nomid running/);
+});
+
+test("the live view URL is same-origin, escapes the name and bounds its parameters", () => {
+  assert.equal(screenUrl("dev"), "/api/v1/agents/dev/screen?fps=5&quality=55");
+  assert.equal(screenUrl("a/../b", 8, 40), "/api/v1/agents/a%2F..%2Fb/screen?fps=8&quality=40");
+  assert.ok(screenUrl("dev").startsWith("/"), "never an absolute URL (the page must not stream from elsewhere)");
 });
