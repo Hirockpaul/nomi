@@ -81,7 +81,7 @@ any unix socket the agent uid can open. It must be reachable **only from the hos
 
 ## Plan (one PR each, each testable)
 
-1. **CDP over a pipe**, still one user. Refactor `browser.go` to a pluggable transport,
+1. **(Done, PR "CDP over a pipe")** **CDP over a pipe**, still one user. Caveat found while building it: because the guest agent shares the `agent` uid with `exec`, a shell can still open the pipe through `/proc/<pid>/fd`; only the separate user and `hidepid` (steps 2 and 4) close that. Refactor `browser.go` to a pluggable transport,
    switch Chromium to `--remote-debugging-pipe`, keep all current tests passing. This
    alone removes the TCP port but not the file or display access.
 2. **Broker + `browser` user + host-only vsock port.** Move Chromium and the browser

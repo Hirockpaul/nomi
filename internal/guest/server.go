@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -22,7 +23,10 @@ type Server struct {
 	Log     *slog.Logger
 	Workdir string
 	Display string
-	cdpAddr string
+	// pipe is the DevTools connection to Chromium (nil while it is down).
+	browserMu sync.Mutex
+	pipe      *cdpPipe
+	actionSem chan struct{} // one browser action at a time
 	// ExtraEnv is appended to the environment of commands the guest runs
 	// (set at startup, for example to trust the Nomi CA).
 	ExtraEnv  []string
@@ -36,7 +40,7 @@ type Server struct {
 
 // NewServer returns a Server working in workdir on the given X display.
 func NewServer(log *slog.Logger, workdir, display string) *Server {
-	s := &Server{Log: log, Workdir: workdir, Display: display, cdpAddr: DefaultCDPAddr,
+	s := &Server{Log: log, Workdir: workdir, Display: display, actionSem: make(chan struct{}, 1),
 		screenCmd: []string{"import", "-window", "root", "png:-"},
 		frameCmd: func(q int) []string {
 			return []string{"import", "-window", "root", "-quality", strconv.Itoa(q), "jpeg:-"}
