@@ -52,6 +52,19 @@ Everything below runs from the repository root.
 4. **Show the user the next steps** the script printed. Do not run them for the
    user, see the rules below.
 
+## Choosing the runtime and a service (only if the user asks)
+
+- `scripts/install.sh --runtime firecracker` (or `auto`, the default on a **fresh**
+  install) uses microVMs when `/dev/kvm` is usable. An existing install keeps its
+  runtime, and existing computers are never migrated. If the check says KVM is not
+  usable, tell the user the fix (`sudo usermod -aG kvm $USER`, log out and in); do not
+  run `sudo` yourself.
+- `scripts/install.sh --service` installs a systemd user service so the daemon survives
+  crashes and logins. Tell the user about `loginctl enable-linger $USER` if the script
+  prints it; do not run it for them.
+- Once installed, new computers have no network. `nomi network presets` lists the ways
+  to open it (`web-dev`, `open`); choosing `open` is the user's call, not yours.
+
 ## Rules
 
 - **Never run `nomi admin init`, `nomi secret init`, `nomi backup init`,

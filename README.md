@@ -22,10 +22,26 @@ Needs Linux or WSL2 and Docker, plus Go unless you use a release:
 scripts/install.sh --release     # no Go: prebuilt binaries + guest image of the latest release
 ```
 
+Options (see `scripts/install.sh --help`):
+
+- `--runtime auto|docker|firecracker`: on a **fresh** install `auto` picks Firecracker
+  microVMs when `/dev/kvm` is usable (x86_64) and Docker otherwise. An existing install
+  keeps its runtime unless you pass `--runtime`, and computers you already have are never
+  migrated. Firecracker still uses Docker to build the microVM root filesystem from the
+  guest image. For KVM access: `sudo usermod -aG kvm $USER`, then log out and in.
+- `--service`: also installs and enables a **systemd user service** (`nomid.service`), so
+  the daemon restarts after crashes and at login; run `loginctl enable-linger $USER` once
+  to keep it running across reboots and logouts. Needs systemd (on WSL2, enable it in
+  `/etc/wsl.conf`).
+- `--require-signature` (with `--release`): refuse the download unless `cosign` verifies the
+  release's sigstore signature on `SHA256SUMS`.
+
 The script never turns on authentication or creates keys; it prints those steps
 for you. `--release` checks the download against the release's `SHA256SUMS` (this
-catches corruption; it is not a separate signature) and pulls the guest image from
-`ghcr.io/hirockpaul/nomi-guest`.
+catches corruption) and, when `cosign` is installed, the sigstore signature on that file
+(releases made from the next tag on are signed; v0.1.0 is not). It pulls the guest image
+from `ghcr.io/hirockpaul/nomi-guest`. The release tarball also carries `scripts/`,
+`deployments/` and `configs/`.
 
 **Cutting a release (maintainers).** Pushing a tag such as `v0.1.0` runs
 `.github/workflows/release.yml`: tests, linux amd64/arm64 binaries, the guest image
