@@ -1,60 +1,65 @@
 package guest
 
 import (
-	"context"
+	"bufio"
 	"encoding/json"
-	"net/http"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/coder/websocket"
 )
 
-// fakeCDP serves /json/list and a websocket that answers Runtime.evaluate
-// and Page.navigate from a script.
-func fakeCDP(t *testing.T, eval func(expr string) any) (addr string, methods *[]string) {
+// fakeCDP plays Chromium on the other end of the DevTools pipe: it answers
+// Target.* and, for the attached session, Runtime.evaluate and Page.navigate
+// from a script. It returns what the page methods saw.
+func fakeCDP(t *testing.T, s *Server, eval func(expr string) any) (methods *[]string) {
 	methods = &[]string{}
-	mux := http.NewServeMux()
-	var srv *httptest.Server
-	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode([]map[string]string{{"type": "page", "webSocketDebuggerUrl": "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"}})
-	})
-	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		c, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer c.CloseNow()
+	toBrowserR, toBrowserW := io.Pipe()     // guest writes, "chromium" reads
+	fromBrowserR, fromBrowserW := io.Pipe() // "chromium" writes, guest reads
+	s.AttachBrowser(fromBrowserR, toBrowserW)
+	t.Cleanup(s.DetachBrowser)
+	go func() {
+		br := bufio.NewReader(toBrowserR)
 		for {
-			_, data, err := c.Read(context.Background())
+			msg, err := br.ReadBytes(0)
 			if err != nil {
 				return
 			}
 			var req struct {
-				ID     int            `json:"id"`
-				Method string         `json:"method"`
-				Params map[string]any `json:"params"`
+				ID        int            `json:"id"`
+				Method    string         `json:"method"`
+				Params    map[string]any `json:"params"`
+				SessionID string         `json:"sessionId"`
 			}
-			json.Unmarshal(data, &req)
-			*methods = append(*methods, req.Method)
+			json.Unmarshal(msg[:len(msg)-1], &req)
 			var result any = map[string]any{}
-			if req.Method == "Runtime.evaluate" {
-				expr, _ := req.Params["expression"].(string)
-				result = map[string]any{"result": map[string]any{"value": eval(expr)}}
+			switch req.Method {
+			case "Target.getTargets":
+				result = map[string]any{"targetInfos": []map[string]string{{"targetId": "T1", "type": "page"}}}
+			case "Target.attachToTarget":
+				result = map[string]any{"sessionId": "S1"}
+			case "Runtime.evaluate":
+				if req.SessionID != "S1" {
+					result = nil
+				} else {
+					expr, _ := req.Params["expression"].(string)
+					result = map[string]any{"result": map[string]any{"value": eval(expr)}}
+				}
+			}
+			if req.SessionID != "" || strings.HasPrefix(req.Method, "Page.") {
+				*methods = append(*methods, req.Method)
 			}
 			b, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
-			c.Write(context.Background(), websocket.MessageText, b)
+			fromBrowserW.Write(append(b, 0))
 		}
-	})
-	srv = httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	return strings.TrimPrefix(srv.URL, "http://"), methods
+	}()
+	return methods
 }
 
 func TestBrowserActionsAgainstFakeCDP(t *testing.T) {
 	var exprs []string
-	addr, methods := fakeCDP(t, func(expr string) any {
+	s := newTestServer(t)
+	methods := fakeCDP(t, s, func(expr string) any {
 		exprs = append(exprs, expr)
 		switch {
 		case expr == "document.readyState":
@@ -72,8 +77,6 @@ func TestBrowserActionsAgainstFakeCDP(t *testing.T) {
 		}
 		return "typed"
 	})
-	s := newTestServer(t)
-	s.cdpAddr = addr
 
 	call := func(req BrowserRequest) (*httptest.ResponseRecorder, BrowserResponse) {
 		rec := post(t, s, "/v1/browser", req)
@@ -116,7 +119,6 @@ func contains(ss []string, s string) bool {
 
 func TestBrowserValidation(t *testing.T) {
 	s := newTestServer(t)
-	s.cdpAddr = "127.0.0.1:1" // nothing listens; validation must fail first
 	for name, req := range map[string]BrowserRequest{
 		"bad scheme": {Action: "navigate", URL: "javascript:alert(1)"},
 		"ftp":        {Action: "navigate", URL: "ftp://x/"},

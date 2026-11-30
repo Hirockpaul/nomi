@@ -78,20 +78,21 @@ func serve() error {
 	extraEnv := setupCA(log)
 
 	go supervise(ctx, log, nil, "Xvfb", display, "-screen", "0", "1280x800x24", "-nolisten", "tcp")
+
+	srv := guest.NewServer(log, workdir, display)
+	srv.ExtraEnv = extraEnv
+
 	go func() {
 		// Give Xvfb a moment, then keep a browser running for screenshots.
 		time.Sleep(time.Second)
 		args := []string{"--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-pings", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble",
-			"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222",
+			"--remote-debugging-pipe", // DevTools over file descriptors 3 and 4, no TCP port
 			"--user-data-dir=/home/agent/browser", "about:blank"}
 		if px := os.Getenv("HTTP_PROXY"); px != "" {
 			args = append([]string{"--proxy-server=" + px}, args...)
 		}
-		supervise(ctx, log, clearStaleBrowserLocks, "chromium", args...)
+		superviseBrowser(ctx, log, srv, args)
 	}()
-
-	srv := guest.NewServer(log, workdir, display)
-	srv.ExtraEnv = extraEnv
 
 	if os.Getenv("NOMI_VSOCK") == "1" { // Firecracker computer: the host connects over vsock
 		ln, err := guest.ListenVsock(guest.VsockControlPort)
@@ -131,6 +132,42 @@ func supervise(ctx context.Context, log *slog.Logger, before func(), name string
 		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 		err := cmd.Run()
 		log.Warn("helper exited", "name", name, "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// superviseBrowser runs Chromium until ctx ends, restarting it when it exits. Its
+// DevTools pipe (fd 3: commands in, fd 4: replies out) is handed to srv on each
+// start, so the guest agent is the only process holding the debugging channel.
+func superviseBrowser(ctx context.Context, log *slog.Logger, srv *guest.Server, args []string) {
+	for ctx.Err() == nil {
+		clearStaleBrowserLocks()
+		cmdR, cmdW, err1 := os.Pipe() // we write, Chromium reads (fd 3)
+		repR, repW, err2 := os.Pipe() // Chromium writes (fd 4), we read
+		if err1 != nil || err2 != nil {
+			log.Warn("could not create the browser pipes", "err", errors.Join(err1, err2))
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		cmd := exec.CommandContext(ctx, "chromium", args...)
+		cmd.Env = append(os.Environ(), "DISPLAY="+display)
+		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		cmd.ExtraFiles = []*os.File{cmdR, repW}
+		err := cmd.Start()
+		cmdR.Close() // the child has its own copies
+		repW.Close()
+		if err == nil {
+			srv.AttachBrowser(repR, cmdW)
+			err = cmd.Wait()
+			srv.DetachBrowser()
+		} else {
+			cmdW.Close()
+			repR.Close()
+		}
+		log.Warn("helper exited", "name", "chromium", "err", err)
 		select {
 		case <-ctx.Done():
 		case <-time.After(3 * time.Second):

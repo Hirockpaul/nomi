@@ -5,18 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/coder/websocket"
 )
-
-// DefaultCDPAddr is the Chromium remote-debugging address inside the guest.
-const DefaultCDPAddr = "127.0.0.1:9222"
 
 func (s *Server) browser(w http.ResponseWriter, r *http.Request) {
 	var req BrowserRequest
@@ -49,11 +42,11 @@ func (s *Server) browserAction(ctx context.Context, req BrowserRequest) (Browser
 		return resp, 400, fmt.Errorf("unknown browser action %q (navigate, text, click, type)", req.Action)
 	}
 
-	c, err := s.cdpConnect(ctx)
+	c, release, err := s.cdpConnect(ctx)
 	if err != nil {
 		return resp, 503, fmt.Errorf("browser unavailable: %w", err)
 	}
-	defer c.close()
+	defer release()
 
 	switch req.Action {
 	case "navigate":
@@ -124,108 +117,6 @@ func validateURL(raw string) error {
 		return nil
 	}
 	return fmt.Errorf("url scheme %q is not allowed (http, https, file, data, about)", u.Scheme)
-}
-
-// cdpClient talks only to the loopback DevTools endpoint: no proxies, and a
-// short dial timeout so a dead browser fails fast.
-var cdpClient = &http.Client{
-	Timeout: 20 * time.Second,
-	Transport: &http.Transport{
-		Proxy:       nil,
-		DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
-	},
-}
-
-// cdp is a minimal DevTools-protocol client for one page target.
-type cdp struct {
-	conn *websocket.Conn
-	id   int
-}
-
-func (s *Server) cdpConnect(ctx context.Context) (*cdp, error) {
-	base := "http://" + s.cdpAddr
-	wsURL, err := s.pageTarget(ctx, base)
-	if err != nil {
-		return nil, err
-	}
-	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: cdpClient})
-	if err != nil {
-		return nil, err
-	}
-	conn.SetReadLimit(8 << 20)
-	return &cdp{conn: conn}, nil
-}
-
-func (c *cdp) close() { _ = c.conn.CloseNow() }
-
-func (s *Server) pageTarget(ctx context.Context, base string) (string, error) {
-	get := func(method, path string) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := cdpClient.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	}
-	type target struct {
-		Type string `json:"type"`
-		WS   string `json:"webSocketDebuggerUrl"`
-	}
-	b, err := get(http.MethodGet, "/json/list")
-	if err != nil {
-		return "", err
-	}
-	var ts []target
-	if err := json.Unmarshal(b, &ts); err != nil {
-		return "", err
-	}
-	for _, t := range ts {
-		if t.Type == "page" && t.WS != "" {
-			return t.WS, nil
-		}
-	}
-	b, err = get(http.MethodPut, "/json/new?about:blank")
-	if err != nil {
-		return "", err
-	}
-	var t target
-	if err := json.Unmarshal(b, &t); err != nil || t.WS == "" {
-		return "", errors.New("no browser page available")
-	}
-	return t.WS, nil
-}
-
-func (c *cdp) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	c.id++
-	id := c.id
-	msg, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
-	if err := c.conn.Write(ctx, websocket.MessageText, msg); err != nil {
-		return nil, err
-	}
-	for {
-		_, data, err := c.conn.Read(ctx)
-		if err != nil {
-			return nil, err
-		}
-		var r struct {
-			ID     int             `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		if json.Unmarshal(data, &r) != nil || r.ID != id {
-			continue // event or unrelated reply
-		}
-		if r.Error != nil {
-			return nil, fmt.Errorf("browser error: %s", r.Error.Message)
-		}
-		return r.Result, nil
-	}
 }
 
 // eval runs a JS expression and returns its string value.
