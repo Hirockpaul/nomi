@@ -7,10 +7,8 @@
 #                the pin below is the hash of the file we reviewed and tested)
 set -euo pipefail
 
-FC_VERSION="v1.18.0"
-FC_SHA256="1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
-KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.13/x86_64/vmlinux-6.1.141"
-KERNEL_SHA256="b36a4a1b10f33b9cfdcde3d1a787d9c090556a3edb211cd06d1f3f9a6c7e8724"
+# shellcheck source=firecracker-pins.env
+. "$(dirname "$0")/firecracker-pins.env"
 
 DEST="${NOMI_DIR:-$HOME/.nomi}/firecracker"
 TMP="$(mktemp -d)"

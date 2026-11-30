@@ -59,6 +59,7 @@ Everything below runs from the repository root.
   runtime, and existing computers are never migrated. If the check says KVM is not
   usable, tell the user the fix (`sudo usermod -aG kvm $USER`, log out and in); do not
   run `sudo` yourself.
+- On a KVM machine, `scripts/install.sh --release` installs Firecracker from a self-contained bundle (no Docker, no registry pull) but needs `e2fsprogs` (`mke2fs`). Report that Docker is not required in that case. No release is published yet, so say so if it fails to find one.
 - `scripts/install.sh --service` installs a systemd user service so the daemon survives
   crashes and logins. Tell the user about `loginctl enable-linger $USER` if the script
   prints it; do not run it for them.
