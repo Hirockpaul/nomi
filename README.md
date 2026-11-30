@@ -16,8 +16,22 @@ scripts/install.sh --check     # look only; changes nothing
 scripts/install.sh --smoke     # install, then prove it works with a throwaway computer
 ```
 
-Needs Linux or WSL2, Docker and Go. The script never turns on authentication or
-creates keys; it prints those steps for you.
+Needs Linux or WSL2 and Docker, plus Go unless you use a release:
+
+```bash
+scripts/install.sh --release     # no Go: prebuilt binaries + guest image of the latest release
+```
+
+The script never turns on authentication or creates keys; it prints those steps
+for you. `--release` checks the download against the release's `SHA256SUMS` (this
+catches corruption; it is not a separate signature) and pulls the guest image from
+`ghcr.io/hirockpaul/nomi-guest`.
+
+**Cutting a release (maintainers).** Pushing a tag such as `v0.1.0` runs
+`.github/workflows/release.yml`: tests, linux amd64/arm64 binaries, the guest image
+on ghcr.io, and a GitHub release with `SHA256SUMS`. After the first release, set
+the `nomi-guest` package to **public** in GitHub (Packages settings), otherwise
+`docker pull` fails for everyone else. Nothing is published until a tag is pushed.
 
 **Using an AI agent?** Point it at `skills/install-nomi/SKILL.md` (or copy that folder
 into `~/.claude/skills/`) and ask it to install Nomi. It runs the same script and

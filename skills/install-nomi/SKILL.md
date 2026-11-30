@@ -29,7 +29,8 @@ Everything below runs from the repository root.
    Read every line. `[FAIL]` lines must be fixed before installing (see "If it
    fails"). `[warn]` lines are informational.
 
-2. **Tell the user what you are about to do, then install.** The install builds two
+2. **Tell the user what you are about to do, then install.** If `--check` showed that
+   Go is missing and a published release exists, use `--release` (below) instead. The install builds two
    Go binaries, builds a Docker image called `nomi-guest:dev`, links `nomi` and
    `nomid` into `~/.local/bin`, and starts the `nomid` daemon in the background.
    If the user asked you to install Nomi, that request is the go-ahead; ask first if
@@ -37,6 +38,9 @@ Everything below runs from the repository root.
    ```bash
    scripts/install.sh --smoke
    ```
+   For a no-Go install of the latest published release, run
+   `scripts/install.sh --release --smoke` (it downloads the prebuilt `nomi`/`nomid`,
+   verifies their checksum and pulls the guest image).
    `--smoke` also creates a throwaway computer named `nomi-smoke`, runs one command
    in it and removes it, which proves the whole path works.
 
@@ -72,7 +76,10 @@ Everything below runs from the repository root.
 |---|---|
 | `Docker is not installed` | Ask the user to install Docker Engine (or Docker Desktop with WSL integration). |
 | `Docker is installed but not usable` | Docker is stopped, or the user is not in the `docker` group. Run `docker info` and show the error. |
-| `Go is not installed` | Ask the user to install Go from https://go.dev/dl/. Any recent version works; the exact toolchain is fetched automatically. |
+| `Go is not installed` | Either ask the user to install Go from https://go.dev/dl/ (any recent version works), or, if a release exists, offer `scripts/install.sh --release`, which needs no Go. |
+| `could not look up the latest release` / `no release found` | No release has been published yet. Use the source install (no `--release`). |
+| `checksum mismatch` | Stop. Do not install or retry around it; tell the user the download did not match its published checksum. |
+| `could not pull ghcr.io/...` | The image package may still be private, or the release has no image. Use the source install. |
 | `go build failed` | Show the compiler output. Do not guess. |
 | `guest image build failed` | Show the tail of the output (often network or disk space). |
 | `nomid did not come up` | Read the log path printed (default `~/.nomi/nomid.log`) and show the last lines. |

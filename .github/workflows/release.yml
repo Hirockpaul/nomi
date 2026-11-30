@@ -1,0 +1,100 @@
+name: release
+# Runs when a version tag such as v0.1.0 is pushed. It tests, builds linux binaries
+# (amd64, arm64), publishes the guest image to ghcr.io, and creates a GitHub release
+# with SHA256SUMS. Nothing is published until a tag is pushed.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  binaries:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: "0"
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          mkdir -p dist/pkg
+          go build -trimpath -ldflags "-s -w -X github.com/Hirockpaul/nomi/internal/version.Version=${VER}" -o dist/pkg/ ./cmd/nomi ./cmd/nomid
+          cp README.md dist/pkg/
+          tar -czf "dist/nomi_${VER}_linux_${{ matrix.arch }}.tar.gz" -C dist/pkg nomi nomid README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nomi-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push (per architecture), then join into one multi-arch tag
+        run: |
+          IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/nomi-guest"
+          for arch in amd64 arm64; do
+            ctx="build/guest-${arch}"
+            mkdir -p "$ctx"
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$ctx/nomi-guestd" ./cmd/nomi-guestd
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$ctx/nomi-egress" ./cmd/nomi-egress
+            docker buildx build --platform "linux/${arch}" --push \
+              -t "${IMAGE}:${GITHUB_REF_NAME}-${arch}" -f deployments/guest/Dockerfile "$ctx"
+          done
+          docker buildx imagetools create -t "${IMAGE}:${GITHUB_REF_NAME}" \
+            "${IMAGE}:${GITHUB_REF_NAME}-amd64" "${IMAGE}:${GITHUB_REF_NAME}-arm64"
+
+  release:
+    needs: [binaries, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
