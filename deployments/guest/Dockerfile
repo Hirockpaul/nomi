@@ -7,6 +7,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       procps git curl python3 libnss3-tools e2fsprogs \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 -s /bin/bash agent \
+    && useradd -m -u 1001 -s /usr/sbin/nologin browser \
+    && chmod 0700 /home/browser \
     && mkdir -p /home/agent/workspace /home/agent/browser \
     && chown -R agent:agent /home/agent
 COPY nomi-guestd /usr/local/bin/nomi-guestd

@@ -14,6 +14,16 @@ const (
 	DevConfig = "/dev/vdc" // read-only: Nomi egress CA certificate
 	AgentUID  = 1000
 	AgentGID  = 1000
+	// The browser service runs as its own user so the agent's shell cannot reach
+	// the browser's profile, process or display (docs/BROWSER_ISOLATION.md).
+	BrowserUID  = 1001
+	BrowserGID  = 1001
+	BrowserHome = "/home/browser"
+	// BrowserRunDir holds the browser service's X authority file (tmpfs, 0700).
+	BrowserRunDir = "/run/nomi-browser"
+	// BrokerEnv tells the guest agent the browser service exists, so it does
+	// not start its own Xvfb and Chromium.
+	BrokerEnv = "NOMI_BROWSER_BROKER"
 )
 
 // BootOptions are the nomi.* parameters on the kernel command line.
@@ -23,6 +33,9 @@ type BootOptions struct {
 	Base     string
 	Hostname string
 	Egress   bool // route HTTP(S) through the proxy bridge
+	// Broker is set by the init (not the kernel command line) when this image has
+	// the browser user and so runs the browser as a separate service.
+	Broker bool
 }
 
 // ParseCmdline extracts BootOptions from a kernel command line.
@@ -136,6 +149,9 @@ func ChildEnv(o BootOptions) []string {
 		"LANG=C.UTF-8",
 		"NOMI_VSOCK=1",
 	}
+	if o.Broker {
+		env = append(env, BrokerEnv+"=1")
+	}
 	if o.Egress {
 		px := "http://" + LocalProxyAddr
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
@@ -144,6 +160,22 @@ func ChildEnv(o BootOptions) []string {
 		env = append(env, "NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1")
 	}
 	sort.Strings(env)
+	return env
+}
+
+// BrowserEnv is the environment of the browser service: its own home, the proxy
+// bridge (the guest agent runs it), and nothing from the agent's environment.
+func BrowserEnv(o BootOptions) []string {
+	var env []string
+	for _, e := range ChildEnv(o) {
+		switch {
+		case strings.HasPrefix(e, "HOME="):
+			env = append(env, "HOME="+BrowserHome)
+		case strings.HasPrefix(e, BrokerEnv+"="), strings.HasPrefix(e, "NOMI_VSOCK="):
+		default:
+			env = append(env, e)
+		}
+	}
 	return env
 }
 

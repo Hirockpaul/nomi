@@ -223,16 +223,23 @@ they are safe to store anywhere without the key).
 
 Reported by Tabarakul Islam Hazarika after installing v0.1.0.
 
-**The browser is reachable from `exec`.** Chromium runs as the same user as the
-agent's shell, so a shell can reach its DevTools port (`127.0.0.1:9222`), read the
-profile files and send input to the display. The `browser_*` rules and approvals
-therefore only govern the *structured* browser tools; they do not hold while `exec`
-is open. This is a boundary Nomi does **not** enforce today, in Docker or
-Firecracker mode. What exists: `nomi policy set` now warns when `exec` is allowed
-without an `exec.allow` list next to `browser_*` limits. To enforce browser limits,
-restrict `exec` or leave it out of `actions`. A real boundary needs Chromium under a
-separate user plus a non-network debugging channel (planned, not done; in Docker mode
-the whole container is one unprivileged user, so it needs the Firecracker runtime).
+**The browser and `exec`.** On **Firecracker computers built from a current guest
+image**, Chromium and its display run as a separate user (`browser`, uid 1001) in a
+browser service that only the host can reach (its own vsock port; connections from
+any other peer are dropped). From an `exec` shell there is no DevTools port, the
+profile directory is unreadable (0700), the display needs an X authority file the
+agent cannot read, and `/proc` is mounted `hidepid=2` so the browser's processes are
+invisible. The `browser_*` rules and approvals therefore hold even while `exec` is
+open. Verified live in a microVM (see `scripts/check-browser-isolation.sh`).
+Costs and limits: the agent's own `exec` can no longer use the display (GUI programs
+it starts cannot draw), downloads are not supported, and a guest kernel exploit is
+out of scope. **Docker computers, and Firecracker computers created from an older
+guest image, are unchanged:** Chromium runs as the same user as the agent's shell
+there, so DevTools (now a pipe, reachable through `/proc/<pid>/fd`), the profile
+files and the display are all reachable from `exec`. `nomi policy set` warns when
+`exec` is allowed without an `exec.allow` list next to `browser_*` limits; to enforce
+browser limits there, restrict `exec` or leave it out of `actions`. Design:
+`docs/BROWSER_ISOLATION.md`.
 
 **Approvals now show what will be typed.** A `browser_type` approval used to show only
 the CSS selector. It now shows the selector and the text (truncated at 300

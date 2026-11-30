@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -45,7 +46,7 @@ func mountOne(log *slog.Logger, m Mount) error {
 	}
 	if m.Flags&msBind != 0 {
 		_ = os.MkdirAll(m.Source, 0o755)
-		if err := chownOnce(m.Source); err != nil {
+		if err := ownDataDir(m.Source); err != nil {
 			log.Warn("chown", "path", m.Source, "err", err)
 		}
 	}
@@ -95,7 +96,7 @@ func stage1(log *slog.Logger) error {
 		return fmt.Errorf("record overlay base: %w", err)
 	}
 	for _, d := range []string{DataMount + "/workspace", DataMount + "/browser"} {
-		if err := chownOnce(d); err != nil {
+		if err := ownDataDir(d); err != nil {
 			log.Warn("chown", "path", d, "err", err)
 		}
 	}
@@ -145,6 +146,17 @@ func stage2(log *slog.Logger) error {
 
 	cmdline, _ := os.ReadFile("/proc/cmdline")
 	opts := ParseCmdline(string(cmdline))
+	opts.Broker = brokerAvailable()
+	if opts.Broker {
+		// The agent's shell must not even see the browser's processes.
+		if err := unix.Mount("", "/proc", "", unix.MS_REMOUNT, "hidepid=2"); err != nil {
+			log.Warn("could not hide other users' processes", "err", err)
+		}
+		if err := os.MkdirAll(BrowserRunDir, 0o700); err == nil {
+			_ = os.Chown(BrowserRunDir, BrowserUID, BrowserGID)
+			_ = os.Chmod(BrowserRunDir, 0o700)
+		}
+	}
 	if opts.Hostname != "" {
 		_ = unix.Sethostname([]byte(opts.Hostname))
 	}
@@ -161,7 +173,20 @@ func stage2(log *slog.Logger) error {
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGCHLD, syscall.SIGINT, syscall.SIGTERM)
 
-	child := startAgent(log, opts)
+	children := map[int]string{}
+	spawn := func(kind string) {
+		var pid int
+		if kind == "agent" {
+			pid = startAgent(log, opts)
+		} else {
+			pid = startBrowser(log, opts)
+		}
+		children[pid] = kind
+	}
+	spawn("agent")
+	if opts.Broker {
+		spawn("browser")
+	}
 	for sig := range sigs {
 		switch sig {
 		case syscall.SIGCHLD:
@@ -171,10 +196,11 @@ func stage2(log *slog.Logger) error {
 				if pid <= 0 || err != nil {
 					break
 				}
-				if pid == child {
-					log.Warn("guest agent exited; restarting", "status", ws.ExitStatus())
+				if kind, ok := children[pid]; ok {
+					delete(children, pid)
+					log.Warn("guest service exited; restarting", "service", kind, "status", ws.ExitStatus())
 					time.Sleep(time.Second)
-					child = startAgent(log, opts)
+					spawn(kind)
 				}
 			}
 		case syscall.SIGINT, syscall.SIGTERM:
@@ -213,22 +239,77 @@ func chownOnce(dir string) error {
 }
 
 func startAgent(log *slog.Logger, o BootOptions) int {
+	return startService(log, "serve", "/home/agent/workspace", AgentUID, AgentGID, ChildEnv(o))
+}
+
+// startBrowser starts the browser service as its own user.
+func startBrowser(log *slog.Logger, o BootOptions) int {
+	return startService(log, "browser", BrowserHome, BrowserUID, BrowserGID, BrowserEnv(o))
+}
+
+func startService(log *slog.Logger, mode, dir string, uid, gid uint32, env []string) int {
 	attr := &os.ProcAttr{
-		Env:   ChildEnv(o),
+		Env:   env,
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-		Dir:   "/home/agent/workspace",
+		Dir:   dir,
 		Sys: &syscall.SysProcAttr{
-			Credential: &syscall.Credential{Uid: AgentUID, Gid: AgentGID},
+			Credential: &syscall.Credential{Uid: uid, Gid: gid},
 			Setsid:     true,
 		},
 	}
-	p, err := os.StartProcess(guestdPath, []string{guestdPath, "serve"}, attr)
+	p, err := os.StartProcess(guestdPath, []string{guestdPath, mode}, attr)
 	if err != nil {
-		log.Error("cannot start guest agent", "err", err)
+		log.Error("cannot start guest service", "mode", mode, "err", err)
 		return -1
 	}
 	_ = p.Release() // the init reaps it with Wait4(-1)
 	return p.Pid
+}
+
+// brokerAvailable reports whether this image has the browser user, and so runs
+// the browser as a separate service. Images built before browser isolation do
+// not, and keep the old single-user behaviour.
+func brokerAvailable() bool {
+	_, err := os.Stat(BrowserHome)
+	return err == nil
+}
+
+// ownDataDir gives a persistent directory to the right user: the browser
+// profile belongs to the browser service when there is one.
+func ownDataDir(dir string) error {
+	if filepath.Base(dir) == "browser" && brokerAvailable() {
+		return chownTree(dir, BrowserUID, BrowserGID, os.Lchown)
+	}
+	return chownOnce(dir)
+}
+
+// browserOwnerMarker records that the browser directory was handed to the
+// browser service, so the recursive chown below runs once per computer.
+const browserOwnerMarker = ".nomi-owner"
+
+// chownTree hands dir and everything in it to uid:gid (mode 0700 on dir) the
+// first time, which migrates computers created before browser isolation.
+func chownTree(dir string, uid, gid int, chown func(string, int, int) error) error {
+	marker := filepath.Join(dir, browserOwnerMarker)
+	if fi, err := os.Stat(marker); err == nil && fi.Mode().IsRegular() {
+		return nil
+	}
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return chown(p, uid, gid)
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(marker, []byte("browser\n"), 0o600); err != nil {
+		return err
+	}
+	return chown(marker, uid, gid)
 }
 
 func loopbackUp() error {

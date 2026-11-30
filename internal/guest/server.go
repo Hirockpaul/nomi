@@ -23,6 +23,9 @@ type Server struct {
 	Log     *slog.Logger
 	Workdir string
 	Display string
+	// Xauthority, when set, is the X authority file the display needs (the
+	// browser service runs its own authenticated display).
+	Xauthority string
 	// pipe is the DevTools connection to Chromium (nil while it is down).
 	browserMu sync.Mutex
 	pipe      *cdpPipe
@@ -54,6 +57,21 @@ func NewServer(log *slog.Logger, workdir, display string) *Server {
 	mux.HandleFunc("POST /v1/files/list", s.fileList)
 	mux.HandleFunc("POST /v1/browser", s.browser)
 	mux.HandleFunc("POST /v1/pty", s.pty)
+	mux.HandleFunc("POST /v1/screen", s.screen)
+	s.handler = http.MaxBytesHandler(mux, 1<<20)
+	return s
+}
+
+// NewBrowserServer is the server of the browser service: only the browser,
+// screenshot and screen endpoints (no exec, files or terminal), on a display
+// that needs the given X authority file.
+func NewBrowserServer(log *slog.Logger, display, xauthority string) *Server {
+	s := NewServer(log, "/home/browser", display)
+	s.Xauthority = xauthority
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/ping", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("POST /v1/screenshot", s.screenshot)
+	mux.HandleFunc("POST /v1/browser", s.browser)
 	mux.HandleFunc("POST /v1/screen", s.screen)
 	s.handler = http.MaxBytesHandler(mux, 1<<20)
 	return s
@@ -166,6 +184,9 @@ func (s *Server) env() []string {
 		"HOME=/home/agent",
 		"LANG=C.UTF-8",
 		"DISPLAY=" + s.Display,
+	}
+	if s.Xauthority != "" {
+		env = append(env, "XAUTHORITY="+s.Xauthority)
 	}
 	for _, k := range ProxyEnvVars {
 		if v := os.Getenv(k); v != "" {
