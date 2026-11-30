@@ -68,6 +68,7 @@ type Proxy struct {
 	// AppliedPath, when set, receives the hash of the rules file each time new
 	// rules take effect, so the daemon can wait until a policy change is live.
 	AppliedPath string
+	ackMu       sync.Mutex // guards acked and serializes writes of AppliedPath
 	acked       string
 	Events      io.Writer
 	// Block decides which resolved addresses are refused. Defaults to IsBlocked.
@@ -170,6 +171,8 @@ func (p *Proxy) Reload() error {
 
 // acknowledge records that the rules with this hash are live.
 func (p *Proxy) acknowledge(stamp string) {
+	p.ackMu.Lock()
+	defer p.ackMu.Unlock()
 	if p.AppliedPath == "" || p.acked == stamp {
 		return
 	}
