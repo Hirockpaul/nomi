@@ -1,9 +1,22 @@
-# Browser isolation (design, not built)
+# Browser isolation
 
-Status: **proposal.** Nothing in this document is implemented. Today the browser is
-reachable from `exec` (see `docs/THREAT_MODEL.md`, "Browser reach, approvals and
-checkpoints"). This design is for **Firecracker only**; Docker mode cannot do it and
-keeps the existing warning.
+Status: **implemented for Firecracker** (this document began as the design and was
+then built; sections still say "design" where they describe the reasoning). Docker
+mode cannot do it and keeps the existing warning. Defaults chosen for the open
+questions below: the agent's own `exec` loses the display (1), downloads are off (3),
+and isolation is detected by the guest image having the `browser` user (4). Question
+2 was answered live: a guest process cannot reach the browser port (vsock to its own
+CID returns "no such device", to CID 1 it times out; the host-only check drops any
+other peer).
+
+Verified live in a microVM: DevTools port refused, profile and cookies "Permission
+denied", display "Authorization required", browser processes invisible, structured
+tools (navigate, text, type, click), screenshots and the live stream work through the
+browser service, and they still work after checkpoint and rollback. **Not verified:**
+migrating a computer created before this change (the recursive re-owning is unit
+tested only), credential injection through the browser (CA import into the browser
+user's NSS database), `scripts/check-browser-isolation.sh` itself, and Docker mode
+(unchanged by design).
 
 ## Problem
 

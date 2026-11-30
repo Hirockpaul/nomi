@@ -389,7 +389,8 @@ func (p Policy) Warnings() []string {
 	}
 	if execOpen && browserRules {
 		w = append(w, "exec is allowed without an exec.allow list, so the agent can drive the browser itself "+
-			"(DevTools on 127.0.0.1:9222, the profile files and the display are all reachable from a shell). "+
+			"(on Docker computers and on older Firecracker guest images the browser's profile files and display are reachable from a shell; "+
+			"Firecracker computers on a current guest image run the browser as a separate user). "+
 			"Your browser_* limits and approvals only cover the structured browser tools. To enforce them, "+
 			"restrict exec with exec.allow or leave exec out of actions. See docs/THREAT_MODEL.md.")
 	}

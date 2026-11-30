@@ -975,3 +975,65 @@ func TestComputerPinsTheRealBaseNotTheMovingLatestLink(t *testing.T) {
 		t.Fatalf("computer pinned %q, want the real file %q", st.Base, want)
 	}
 }
+
+// fakeVMMPorts is fakeVMM with a handler per vsock port; ports without one are refused.
+func fakeVMMPorts(t *testing.T, rt *Runtime, name string, hs map[uint32]http.Handler) {
+	t.Helper()
+	p := rt.paths(name)
+	os.Remove(p.vsock)
+	ln, err := net.Listen("unix", p.vsock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				br := bufio.NewReader(c)
+				line, _ := br.ReadString('\n')
+				var port uint32
+				fmt.Sscanf(line, "CONNECT %d\n", &port)
+				h, ok := hs[port]
+				if !ok {
+					fmt.Fprintf(c, "NOPE\n")
+					c.Close()
+					return
+				}
+				fmt.Fprintf(c, "OK 1073741824\n")
+				l := &singleConnListener{ch: make(chan net.Conn, 1), done: make(chan struct{})}
+				l.ch <- &bufConn{Conn: c, r: br, l: l}
+				(&http.Server{Handler: h}).Serve(l)
+			}()
+		}
+	}()
+}
+
+func TestBrowserRequestsUseTheBrowserServiceWhenTheGuestHasOne(t *testing.T) {
+	rt := newRT(t)
+	who := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, `{"served_by":%q}`, name) })
+	}
+	ctx := context.Background()
+	rt.Create(ctx, spec("a"))
+	fakeVMMPorts(t, rt, "a", map[uint32]http.Handler{guest.VsockControlPort: who("agent"), guest.VsockBrowserPort: who("browser-service")})
+	for method, want := range map[string]string{"browser": "browser-service", "screenshot": "browser-service", "exec": "agent", "files/read": "agent"} {
+		out, err := rt.Call(ctx, "a", method, []byte("{}"))
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("%s: got %s, %v; want it served by %s", method, out, err, want)
+		}
+	}
+}
+
+func TestBrowserRequestsFallBackToTheAgentOnOlderGuestImages(t *testing.T) {
+	rt := newRT(t)
+	rt.Create(context.Background(), spec("a"))
+	fakeVMMPorts(t, rt, "a", map[uint32]http.Handler{guest.VsockControlPort: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"served_by":"agent"}`) })})
+	out, err := rt.Call(context.Background(), "a", "browser", []byte("{}"))
+	if err != nil || !strings.Contains(string(out), "agent") {
+		t.Fatalf("an image without a browser service must still work: %s %v", out, err)
+	}
+}

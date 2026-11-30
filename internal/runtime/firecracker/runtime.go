@@ -415,13 +415,31 @@ func (r *Runtime) List(ctx context.Context) ([]runtime.Computer, error) {
 // dialGuest opens a vsock connection to the guest agent through the VMM's
 // unix socket ("CONNECT <port>" handshake).
 func (r *Runtime) dialGuest(ctx context.Context, name string) (net.Conn, error) {
+	return r.dialPort(ctx, name, guest.VsockControlPort)
+}
+
+// dialFor connects to the guest service that handles a request. Browser,
+// screenshot and screen requests go to the browser service when the computer
+// has one (its own user, host-only); older guest images have none, and the
+// guest agent answers on the control port as before.
+func (r *Runtime) dialFor(ctx context.Context, name, what string) (net.Conn, error) {
+	switch what {
+	case "browser", "screenshot", "screen":
+		if c, err := r.dialPort(ctx, name, guest.VsockBrowserPort); err == nil {
+			return c, nil
+		}
+	}
+	return r.dialGuest(ctx, name)
+}
+
+func (r *Runtime) dialPort(ctx context.Context, name string, port uint32) (net.Conn, error) {
 	d := net.Dialer{Timeout: 3 * time.Second}
 	c, err := d.DialContext(ctx, "unix", r.paths(name).vsock)
 	if err != nil {
 		return nil, fmt.Errorf("computer is not running or not ready: %w", err)
 	}
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := fmt.Fprintf(c, "CONNECT %d\n", guest.VsockControlPort); err != nil {
+	if _, err := fmt.Fprintf(c, "CONNECT %d\n", port); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -437,7 +455,7 @@ func (r *Runtime) dialGuest(ctx context.Context, name string) (net.Conn, error) 
 // Call sends one request to the guest agent over vsock.
 func (r *Runtime) Call(ctx context.Context, name, method string, req []byte) ([]byte, error) {
 	hc := &http.Client{Transport: &http.Transport{
-		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return r.dialGuest(ctx, name) },
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return r.dialFor(ctx, name, method) },
 		DisableKeepAlives: true,
 	}}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/v1/"+method, bytes.NewReader(req))
@@ -466,7 +484,7 @@ func (r *Runtime) Call(ctx context.Context, name, method string, req []byte) ([]
 
 // Stream opens a bidirectional stream to a guest endpoint over vsock.
 func (r *Runtime) Stream(ctx context.Context, name, path string, q url.Values) (io.ReadWriteCloser, error) {
-	c, err := r.dialGuest(ctx, name)
+	c, err := r.dialFor(ctx, name, path)
 	if err != nil {
 		return nil, err
 	}

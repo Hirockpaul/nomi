@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +40,11 @@ func main() {
 		if err := guest.RunInit(log); err != nil {
 			log.Error("init failed", "err", err)
 			select {} // PID 1 must never exit
+		}
+	case "browser":
+		if err := browserService(); err != nil {
+			fmt.Fprintln(os.Stderr, "nomi-guestd browser:", err)
+			os.Exit(1)
 		}
 	case "serve":
 		if err := serve(); err != nil {
@@ -77,22 +83,18 @@ func serve() error {
 
 	extraEnv := setupCA(log)
 
-	go supervise(ctx, log, nil, "Xvfb", display, "-screen", "0", "1280x800x24", "-nolisten", "tcp")
-
 	srv := guest.NewServer(log, workdir, display)
 	srv.ExtraEnv = extraEnv
 
-	go func() {
-		// Give Xvfb a moment, then keep a browser running for screenshots.
-		time.Sleep(time.Second)
-		args := []string{"--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-pings", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble",
-			"--remote-debugging-pipe", // DevTools over file descriptors 3 and 4, no TCP port
-			"--user-data-dir=/home/agent/browser", "about:blank"}
-		if px := os.Getenv("HTTP_PROXY"); px != "" {
-			args = append([]string{"--proxy-server=" + px}, args...)
-		}
-		superviseBrowser(ctx, log, srv, args)
-	}()
+	if os.Getenv(guest.BrokerEnv) != "1" {
+		// No separate browser service in this image: run the display and the
+		// browser here, as the agent user (Docker computers, older images).
+		go supervise(ctx, log, nil, "Xvfb", display, "-screen", "0", "1280x800x24", "-nolisten", "tcp")
+		go func() {
+			time.Sleep(time.Second) // give Xvfb a moment
+			superviseBrowser(ctx, log, srv, browserArgs())
+		}()
+	}
 
 	if os.Getenv("NOMI_VSOCK") == "1" { // Firecracker computer: the host connects over vsock
 		ln, err := guest.ListenVsock(guest.VsockControlPort)
@@ -137,6 +139,48 @@ func supervise(ctx context.Context, log *slog.Logger, before func(), name string
 		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// browserArgs is the Chromium command line: DevTools over a pipe (no TCP port),
+// the persistent profile, and the proxy bridge when egress is on.
+func browserArgs() []string {
+	args := []string{"--no-sandbox", "--disable-gpu", "--no-first-run", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--no-pings", "--disable-session-crashed-bubble", "--hide-crash-restore-bubble",
+		"--remote-debugging-pipe",
+		"--user-data-dir=/home/agent/browser", "about:blank"}
+	if px := os.Getenv("HTTP_PROXY"); px != "" {
+		args = append([]string{"--proxy-server=" + px}, args...)
+	}
+	return args
+}
+
+// browserService is the browser service (nomi-guestd browser), run by the init
+// as its own user. It owns the display and Chromium and answers only the host
+// over vsock, so nothing the agent's shell can reach leads to the browser.
+func browserService() error {
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	xauth := filepath.Join(guest.BrowserRunDir, "Xauthority")
+	host, _ := os.Hostname()
+	if err := guest.WriteXauthority(xauth, host, strings.TrimPrefix(display, ":")); err != nil {
+		return err
+	}
+	_ = os.Setenv("XAUTHORITY", xauth)
+	importCAToNSS(log, guest.BrowserHome+"/.pki/nssdb")
+
+	go supervise(ctx, log, nil, "Xvfb", display, "-auth", xauth, "-screen", "0", "1280x800x24", "-nolisten", "tcp")
+	srv := guest.NewBrowserServer(log, display, xauth)
+	go func() {
+		time.Sleep(time.Second)
+		superviseBrowser(ctx, log, srv, browserArgs())
+	}()
+
+	ln, err := guest.ListenVsock(guest.VsockBrowserPort)
+	if err != nil {
+		return fmt.Errorf("vsock listen: %w", err)
+	}
+	return srv.ServeListener(ctx, guest.HostOnly(ln, guest.IsVsockHost))
 }
 
 // superviseBrowser runs Chromium until ctx ends, restarting it when it exits. Its
@@ -198,16 +242,7 @@ func setupCA(log *slog.Logger) []string {
 		log.Warn("could not build CA bundle", "err", err)
 		return nil
 	}
-	if err := os.MkdirAll(guest.NSSDBDir, 0o700); err == nil {
-		db := "sql:" + guest.NSSDBDir
-		if _, err := os.Stat(guest.NSSDBDir + "/cert9.db"); err != nil {
-			_ = exec.Command("certutil", "-d", db, "-N", "--empty-password").Run()
-		}
-		_ = exec.Command("certutil", "-d", db, "-D", "-n", "nomi-egress").Run() // replace any older copy
-		if out, err := exec.Command("certutil", "-d", db, "-A", "-t", "C,,", "-n", "nomi-egress", "-i", guest.CACertPath).CombinedOutput(); err != nil {
-			log.Warn("could not import CA into the browser trust store", "err", err, "out", string(out))
-		}
-	}
+	importCAToNSS(log, guest.NSSDBDir)
 	return guest.CAEnv(guest.CABundlePath, guest.CACertPath)
 }
 
@@ -243,4 +278,23 @@ func streamMain(path, rawQuery string) int {
 	go func() { _, _ = io.Copy(os.Stdout, rwc); done <- struct{}{} }()
 	<-done // either side closing ends the session
 	return 0
+}
+
+// importCAToNSS adds the Nomi egress CA to the NSS database in dir, which is
+// where the Chromium of the user whose home contains it looks.
+func importCAToNSS(log *slog.Logger, dir string) {
+	if _, err := os.Stat(guest.CACertPath); err != nil {
+		return // credential injection is not set up for this computer
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	db := "sql:" + dir
+	if _, err := os.Stat(dir + "/cert9.db"); err != nil {
+		_ = exec.Command("certutil", "-d", db, "-N", "--empty-password").Run()
+	}
+	_ = exec.Command("certutil", "-d", db, "-D", "-n", "nomi-egress").Run() // replace any older copy
+	if out, err := exec.Command("certutil", "-d", db, "-A", "-t", "C,,", "-n", "nomi-egress", "-i", guest.CACertPath).CombinedOutput(); err != nil {
+		log.Warn("could not import CA into the browser trust store", "err", err, "out", string(out))
+	}
 }

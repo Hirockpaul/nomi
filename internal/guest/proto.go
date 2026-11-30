@@ -10,6 +10,9 @@ const SocketPath = "/tmp/nomi/guestd.sock"
 // host, which the VMM maps to the egress proxy's unix socket.
 const (
 	VsockControlPort = 1024
+	// VsockBrowserPort serves the browser, screenshot and screen requests from
+	// the browser service, which only accepts the host (see HostOnly).
+	VsockBrowserPort = 1025
 	VsockProxyPort   = 3128
 	// LocalProxyAddr is where tools inside the VM find the proxy bridge.
 	LocalProxyAddr = "127.0.0.1:3128"
