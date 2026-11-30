@@ -47,7 +47,10 @@ const (
 var loginStores = map[string]bool{
 	"Cookies": true, "Cookies-journal": true, "Extension Cookies": true, "Extension Cookies-journal": true,
 	"Login Data": true, "Login Data-journal": true, "Login Data For Account": true, "Login Data For Account-journal": true,
-	"Web Data": true, "Web Data-journal": true,
+	"Web Data": true, "Web Data-journal": true, "Account Web Data": true, "Account Web Data-journal": true,
+	"Affiliation Database": true, "Affiliation Database-journal": true,
+	"Trust Tokens": true, "Trust Tokens-journal": true,
+	"Sessions_Encrypted": true, "Sync Data": true,
 	"Network":       true, // holds Cookies, Reporting and NEL, Trust Tokens, transport state
 	"Local Storage": true, "Session Storage": true, "IndexedDB": true, "Sessions": true,
 	"Service Worker": true, "File System": true, "databases": true, "WebStorage": true,
