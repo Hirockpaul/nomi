@@ -144,7 +144,14 @@ func (d *Docker) EnsureEgress(ctx context.Context, spec runtime.EgressSpec) erro
 			created = true
 		} else if running != "true" {
 			if err := d.simple(ctx, "start", egressContainer); err != nil {
-				return err
+				// A stopped proxy can keep a bind mount of a stage directory that
+				// was wiped and recreated since (the daemon was restarted), and
+				// then never starts again. It holds no state of its own (rules,
+				// secrets and logs live on the host), so replace it.
+				if err := d.simple(ctx, "rm", "-f", egressContainer); err != nil {
+					return err
+				}
+				created = true
 			}
 		}
 	case isNoSuch(stderr):
