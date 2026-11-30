@@ -951,3 +951,27 @@ func TestStatsMeasuresARealProcess(t *testing.T) {
 		t.Fatal("readings for gone computers must be forgotten")
 	}
 }
+
+// Without Docker (a release-bundle install) the base is "latest.ext4", a link
+// that a later install moves. A computer must pin the real file instead.
+func TestComputerPinsTheRealBaseNotTheMovingLatestLink(t *testing.T) {
+	rt := newRT(t)
+	dir := rt.baseDir()
+	v1 := filepath.Join(dir, "bundle-1.ext4")
+	if err := os.Rename(filepath.Join(dir, "latest.ext4"), v1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("bundle-1.ext4", filepath.Join(dir, "latest.ext4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Create(context.Background(), spec("a")); err != nil {
+		t.Fatal(err)
+	}
+	st, err := rt.loadState("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want, _ := filepath.EvalSymlinks(v1); st.Base != want {
+		t.Fatalf("computer pinned %q, want the real file %q", st.Base, want)
+	}
+}

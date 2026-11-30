@@ -74,8 +74,15 @@ func (r *Runtime) baseFor(ctx context.Context, image string) (path string, exact
 		}
 	}
 	p := filepath.Join(r.baseDir(), "latest.ext4")
-	_, err := os.Stat(p)
-	return p, err == nil
+	if _, err := os.Stat(p); err != nil {
+		return p, false
+	}
+	// Pin the real file, not the moving link: a computer must keep its own base
+	// when a newer one is installed later (the release bundle does exactly that).
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return p, true
 }
 
 func (r *Runtime) ImageExists(ctx context.Context, image string) (bool, error) {

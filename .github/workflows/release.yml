@@ -1,7 +1,8 @@
 name: release
 # Runs when a version tag such as v0.1.0 is pushed. It tests, builds linux binaries
-# (amd64, arm64), publishes the guest image to ghcr.io, and creates a GitHub release
-# with SHA256SUMS. Nothing is published until a tag is pushed.
+# (amd64, arm64), publishes the guest image to ghcr.io, builds the self-contained
+# Firecracker bundle (VMM, kernel, guest root filesystem; amd64), and creates a GitHub
+# release with a signed SHA256SUMS. Nothing is published until a tag is pushed.
 on:
   push:
     tags: ["v*"]
@@ -80,8 +81,23 @@ jobs:
           docker buildx imagetools create -t "${IMAGE}:${GITHUB_REF_NAME}" \
             "${IMAGE}:${GITHUB_REF_NAME}-amd64" "${IMAGE}:${GITHUB_REF_NAME}-arm64"
 
+  firecracker-bundle:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the bundle
+        run: scripts/build-firecracker-bundle.sh dist "${GITHUB_REF_NAME#v}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nomi-firecracker
+          path: dist/*.tar.gz
+
   release:
-    needs: [binaries, image]
+    needs: [binaries, image, firecracker-bundle]
     runs-on: ubuntu-latest
     permissions:
       contents: write

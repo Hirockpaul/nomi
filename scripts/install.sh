@@ -9,7 +9,9 @@
 #   scripts/install.sh              install
 #   scripts/install.sh --smoke      install, then create/run/delete a throwaway computer
 #   scripts/install.sh --release    no Go needed: download prebuilt binaries and the guest
-#                                   image of the latest GitHub release (or --release v0.1.0)
+#                                   image of the latest GitHub release (or --release v0.1.0).
+#                                   On a KVM machine (Firecracker) it downloads the self-contained
+#                                   Firecracker bundle instead: no Docker and no registry pull.
 #   scripts/install.sh --runtime firecracker   microVM computers (needs KVM access)
 #   scripts/install.sh --service    also run nomid as a systemd user service (survives reboots)
 #
@@ -54,6 +56,7 @@ step() { echo; echo "${B}== $*${N}"; }
 
 export PATH="$HOME/.local/go/bin:$PATH"
 NOMI_ARGS=()
+FC_BUNDLED=0
 [ -n "$DATA_DIR" ] && NOMI_ARGS=(--data-dir "$DATA_DIR")
 
 # ---------------------------------------------------------------- prerequisites
@@ -62,12 +65,23 @@ step "Checking prerequisites"
 [ "$(uname -s)" = "Linux" ] && ok "Linux ($(uname -m)$(grep -qi microsoft /proc/version 2>/dev/null && echo ', WSL2'))" \
   || bad "Nomi needs Linux (or WSL2 on Windows). Found $(uname -s)."
 
+kvm_usable() { [ -r /dev/kvm ] && [ -w /dev/kvm ] && [ "$(uname -m)" = "x86_64" ]; }
+# A release install that will use Firecracker gets everything from the bundle: Docker is not needed.
+WANT_FC=0
+if [ "$MODE" = release ]; then
+  _D="${DATA_DIR:-$HOME/.nomi}"
+  if [ "$RUNTIME" = firecracker ] && kvm_usable; then WANT_FC=1
+  elif [ "$RUNTIME" = auto ] && [ ! -f "$_D/config.yaml" ] && kvm_usable; then WANT_FC=1; fi
+fi
+
 if command -v docker >/dev/null 2>&1; then
   if docker info >/dev/null 2>&1; then
     ok "docker $(docker version --format '{{.Server.Version}}' 2>/dev/null)"
   else
-    bad "Docker is installed but not usable. Start Docker, or add your user to the docker group (then log out and in). Try: docker info"
+    [ "$WANT_FC" = 1 ] && warn "Docker is installed but not usable (not needed for the Firecracker bundle)" || bad "Docker is installed but not usable. Start Docker, or add your user to the docker group (then log out and in). Try: docker info"
   fi
+elif [ "$WANT_FC" = 1 ]; then
+  ok "Docker is not installed (not needed: Firecracker comes from the release bundle)"
 else
   bad "Docker is not installed. Install Docker Engine (or Docker Desktop with WSL integration), then run this again."
 fi
@@ -100,10 +114,13 @@ else warn "less than 4 GiB free in your home directory; builds and the guest ima
 
 if command -v git >/dev/null 2>&1; then ok "git"; else warn "git not found (only needed to update Nomi later)"; fi
 
-kvm_usable() { [ -r /dev/kvm ] && [ -w /dev/kvm ] && [ "$(uname -m)" = "x86_64" ]; }
 if kvm_usable; then ok "KVM is usable: Firecracker microVMs are available (the default on a fresh install)"
 elif [ -e /dev/kvm ]; then warn "/dev/kvm exists but you cannot use it. For Firecracker run: sudo usermod -aG kvm \$USER, then log out and in"
 else warn "no /dev/kvm: Docker mode will be used (Firecracker needs KVM; it is not available in many VMs and containers)"; fi
+if [ "$WANT_FC" = 1 ] || [ "$RUNTIME" = firecracker ]; then
+  command -v mke2fs >/dev/null 2>&1 && ok "mke2fs (e2fsprogs, creates the computers' disks)" \
+    || bad "mke2fs not found. Firecracker needs e2fsprogs (Debian/Ubuntu: sudo apt install e2fsprogs; Fedora: sudo dnf install e2fsprogs), or use --runtime docker."
+fi
 if [ "$RUNTIME" = firecracker ] && ! kvm_usable; then bad "--runtime firecracker needs a usable /dev/kvm on x86_64"; fi
 if [ "$SERVICE" = 1 ]; then
   if [ -d /run/systemd/system ] && systemctl --user show-environment >/dev/null 2>&1; then ok "systemd user services are available"
@@ -160,10 +177,31 @@ if [ "$MODE" = release ]; then
   for b in nomi nomid; do install -m 0755 "$WORK/$b" "$PREFIX/$b.new" && mv -f "$PREFIX/$b.new" "$PREFIX/$b"; done
   ok "installed nomi and nomid into $PREFIX"
 
-  step "Pulling the guest image"
-  docker pull "$IMAGE_REPO:$REL" >/dev/null 2>&1 \
-    || die "could not pull $IMAGE_REPO:$REL. The package may still be private, or the release has no image. Build from source instead (run without --release)."
-  docker tag "$IMAGE_REPO:$REL" nomi-guest:dev && ok "image nomi-guest:dev (from $IMAGE_REPO:$REL)"
+  DATA="${DATA_DIR:-$HOME/.nomi}"
+  if [ "$WANT_FC" = 1 ]; then
+    step "Downloading the Firecracker bundle (VMM, kernel, guest root filesystem)"
+    FCTAR="nomi-firecracker_${REL#v}_linux_amd64.tar.gz"
+    get "$BASE/$FCTAR" "$WORK/$FCTAR" || die "download failed: $BASE/$FCTAR (this release has no Firecracker bundle; use --runtime docker, or build from source)"
+    WANT=$(awk -v f="$FCTAR" '$2==f || $2=="*"f {print $1}' "$WORK/SHA256SUMS")
+    HAVE=$(sha256sum "$WORK/$FCTAR" | awk '{print $1}')
+    [ -n "$WANT" ] && [ "$WANT" = "$HAVE" ] || die "checksum mismatch for $FCTAR (wanted '$WANT', got '$HAVE'). Not installing."
+    ok "checksum matches"
+    mkdir -p "$WORK/fc" && tar -xzf "$WORK/$FCTAR" -C "$WORK/fc" || die "could not unpack $FCTAR"
+    BASEFILE=$(cd "$WORK/fc/firecracker/base" && ls bundle-*.ext4 | head -1)
+    [ -n "$BASEFILE" ] && [ -f "$WORK/fc/firecracker/bin/firecracker" ] && [ -f "$WORK/fc/firecracker/kernel/vmlinux" ] || die "$FCTAR is incomplete"
+    mkdir -p "$DATA/firecracker/bin" "$DATA/firecracker/kernel" "$DATA/firecracker/base"
+    install -m 0755 "$WORK/fc/firecracker/bin/firecracker" "$DATA/firecracker/bin/firecracker"
+    install -m 0644 "$WORK/fc/firecracker/kernel/vmlinux" "$DATA/firecracker/kernel/vmlinux"
+    mv -f "$WORK/fc/firecracker/base/$BASEFILE" "$DATA/firecracker/base/$BASEFILE"
+    ln -sfn "$BASEFILE" "$DATA/firecracker/base/latest.ext4"
+    ok "installed into $DATA/firecracker (base $BASEFILE)"
+    FC_BUNDLED=1
+  else
+    step "Pulling the guest image"
+    docker pull "$IMAGE_REPO:$REL" >/dev/null 2>&1 \
+      || die "could not pull $IMAGE_REPO:$REL. The package may still be private, or the release has no image. Build from source instead (run without --release)."
+    docker tag "$IMAGE_REPO:$REL" nomi-guest:dev && ok "image nomi-guest:dev (from $IMAGE_REPO:$REL)"
+  fi
   NOMI="$PREFIX/nomi"; NOMID="$PREFIX/nomid"
 else
 step "Building nomi and nomid"
@@ -217,11 +255,15 @@ elif [ "$TARGET" = firecracker ]; then
   elif ! kvm_usable; then
     warn "Firecracker needs a usable /dev/kvm on x86_64; staying on Docker"
   else
-    echo "       installing the Firecracker VMM and guest kernel (pinned and checksum-verified) ..."
-    NOMI_DIR="$DATA" "$ROOT/scripts/install-firecracker.sh" 2>&1 | sed 's/^/       /' || die "install-firecracker.sh failed (output above)"
+    if [ "$FC_BUNDLED" = 1 ]; then
+      ok "Firecracker, kernel and root filesystem came from the release bundle"
+    else
+      echo "       installing the Firecracker VMM and guest kernel (pinned and checksum-verified) ..."
+      NOMI_DIR="$DATA" "$ROOT/scripts/install-firecracker.sh" 2>&1 | sed 's/^/       /' || die "install-firecracker.sh failed (output above)"
+    fi
     if grep -q '^runtime:' "$CFG"; then sed -i 's/^runtime:.*/runtime: firecracker/' "$CFG"; else echo "runtime: firecracker" >> "$CFG"; fi
     RT_CHANGED=1
-    ok "runtime set to firecracker in $CFG (Docker is still used to build the microVM root filesystem from the guest image)"
+    ok "runtime set to firecracker in $CFG "
   fi
 elif [ "$TARGET" = docker ]; then
   if [ "$FRESH" = 0 ] && [ -n "$(ls -A "$DATA/agents" 2>/dev/null)" ]; then

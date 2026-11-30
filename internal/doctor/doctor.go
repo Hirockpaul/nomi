@@ -32,7 +32,7 @@ type Result struct {
 // the one in use.
 func Run(dataDir, runtimeName string) []Result {
 	return []Result{
-		checkDocker(),
+		checkDocker(runtimeName != "firecracker"),
 		checkKVM(),
 		checkFirecracker(dataDir, runtimeName == "firecracker"),
 		checkDisk(dataDir),
@@ -66,16 +66,25 @@ func checkFirecracker(dataDir string, required bool) Result {
 	return r
 }
 
-func checkDocker() Result {
+// checkDocker: Docker is required only by the Docker runtime. A Firecracker
+// install from the release bundle has its root filesystem prebuilt and needs none.
+func checkDocker(required bool) Result {
 	r := Result{Name: "docker"}
+	level := Warn
+	if required {
+		level = Fail
+	}
 	p, err := exec.LookPath("docker")
 	if err != nil {
-		r.Level, r.Detail, r.Hint = Fail, "docker not found in PATH", "install Docker (needed for the dev runtime)"
+		r.Level, r.Detail, r.Hint = level, "docker not found in PATH", "install Docker (needed for the dev runtime)"
+		if !required {
+			r.Hint = "not needed for the Firecracker runtime with a prebuilt root filesystem"
+		}
 		return r
 	}
 	out, err := exec.Command(p, "version", "--format", "{{.Server.Version}}").Output()
 	if err != nil {
-		r.Level, r.Detail, r.Hint = Fail, "docker is installed but the daemon is not reachable", "start Docker and ensure your user can access it"
+		r.Level, r.Detail, r.Hint = level, "docker is installed but the daemon is not reachable", "start Docker and ensure your user can access it"
 		return r
 	}
 	r.Level, r.Detail = OK, "server "+string(trimNL(out))
