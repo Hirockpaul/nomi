@@ -97,6 +97,7 @@ Everything below runs from the repository root.
 | `guest image build failed` | Show the tail of the output (often network or disk space). |
 | `nomid did not come up` | Read the log path printed (default `~/.nomi/nomid.log`) and show the last lines. |
 | `... is not on your PATH` | Tell the user the `export PATH=...` line to add to their shell profile. |
+| `secret storage: chmod ...nomi-<uid>-<hash>/secrets: operation not permitted` | An older build left a root-owned stage directory (Docker created it). Current builds move it aside as `<path>.foreign-<time>` and carry on; update first. Do not `sudo rm` it yourself, tell the user it can be removed later. |
 | `network sandbox ... not found` when starting a computer | A stale `nomi-egress` container after Docker/WSL restarted. Tell the user; removing it (`docker rm -f nomi-egress`) is safe because the daemon recreates it, but ask first. |
 
 ## Connect an agent afterwards (only if the user asks)
@@ -112,10 +113,21 @@ per-agent token instead: the user runs `nomi agent token create demo` and sets
 
 ## Update later
 
+Update from `main` in the user's checkout. Check `git branch --show-current` first:
+if it is not `main`, ask before switching, and never discard local changes.
+
 ```bash
 git pull --ff-only
 scripts/install.sh
 ```
-Then the user restarts `nomid` to load the new build. Computers created before a
-guest-image change may need to be recreated (`nomi agent delete` then `create`; files
-are kept unless `--purge`).
+The script rebuilds and relinks the binaries and starts a daemon only if none is
+running, so a running `nomid` keeps the old build until it is restarted (stop it with
+SIGTERM, then run `scripts/install.sh` or `nomid &`). Ask before stopping it.
+
+- Rebuild the guest image (`./scripts/build-guest-image.sh`) when `cmd/nomi-guestd`
+  changed. Computers created before that change may need recreating
+  (`nomi agent delete` then `create`; files are kept unless `--purge`).
+- A running `nomi-egress` container keeps its old settings until it is recreated
+  (`docker rm -f nomi-egress`; the daemon recreates it when a computer starts). Ask
+  first, since running computers lose their network briefly.
+- Verify with `nomi version` and `nomi status`, and quote them.
