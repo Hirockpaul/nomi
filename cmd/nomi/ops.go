@@ -17,6 +17,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/approval"
 	"github.com/Hirockpaul/nomi/internal/client"
 	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/policy"
 )
 
 func daemonErr(err error) error {
@@ -164,6 +165,11 @@ func newOpsCmds(load func() (config.Config, error)) []*cobra.Command {
 				return daemonErr(err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "policy applied to %s\n", args[0])
+			if p, perr := policy.Parse(b); perr == nil {
+				for _, w := range p.Warnings() {
+					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+				}
+			}
 			return nil
 		},
 	}

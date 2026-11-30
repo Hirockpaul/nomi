@@ -320,3 +320,103 @@ func TestRuntimesWithOwnDisksNeverTouchHostWorkspaceDirs(t *testing.T) {
 		t.Fatal("rollback must not recreate host workspace directories")
 	}
 }
+
+// By default a checkpoint must not become another plaintext copy of the
+// browser's logged-in sessions.
+func TestCheckpointDefaultLeavesLoginsOutOfTheArchive(t *testing.T) {
+	m, _, ws, br := setup(t, runtime.StateStopped)
+	put(t, filepath.Join(ws, "f"), "work")
+	put(t, filepath.Join(br, "Default", "Preferences"), "prefs")
+	put(t, filepath.Join(br, "Default", "Cookies"), "session-cookie")
+	put(t, filepath.Join(br, "Default", "Login Data"), "saved-password")
+	put(t, filepath.Join(br, "Default", "Network", "Cookies"), "net-cookie")
+	put(t, filepath.Join(br, "Default", "Local Storage", "leveldb", "000003.log"), "token")
+	cp, err := m.Checkpoint(context.Background(), "a", "c1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.Browser != BrowserNoLogins {
+		t.Fatalf("browser mode %q", cp.Browser)
+	}
+	// wreck the live profile, then roll back: preferences return, logins do not
+	put(t, filepath.Join(br, "Default", "Preferences"), "changed")
+	if _, err := m.Rollback(context.Background(), "a", "c1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, filepath.Join(br, "Default", "Preferences")); got != "prefs" {
+		t.Fatalf("preferences not restored: %q", got)
+	}
+	for _, f := range []string{"Cookies", "Login Data", "Network/Cookies", "Local Storage/leveldb/000003.log"} {
+		if got := get(t, filepath.Join(br, "Default", filepath.FromSlash(f))); got != "<missing>" {
+			t.Fatalf("%s leaked into the checkpoint archive: %q", f, got)
+		}
+	}
+}
+
+func TestCheckpointBrowserFullKeepsEverything(t *testing.T) {
+	m, _, _, br := setup(t, runtime.StateStopped)
+	m.SetCheckpointBrowser(BrowserFull)
+	put(t, filepath.Join(br, "Default", "Cookies"), "session-cookie")
+	if _, err := m.Checkpoint(context.Background(), "a", "c1", ""); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(br, "Default", "Cookies"), "other")
+	if _, err := m.Rollback(context.Background(), "a", "c1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, filepath.Join(br, "Default", "Cookies")); got != "session-cookie" {
+		t.Fatalf("full mode must restore cookies, got %q", got)
+	}
+}
+
+func TestCheckpointBrowserNoneArchivesNothingAndRollbackKeepsLiveProfile(t *testing.T) {
+	m, _, ws, br := setup(t, runtime.StateStopped)
+	m.SetCheckpointBrowser(BrowserNone)
+	put(t, filepath.Join(ws, "f"), "v1")
+	put(t, filepath.Join(br, "Default", "Preferences"), "live")
+	cp, err := m.Checkpoint(context.Background(), "a", "c1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.Browser != BrowserNone {
+		t.Fatalf("mode %q", cp.Browser)
+	}
+	if _, err := os.Stat(filepath.Join(m.checkpointDir("a", "c1"), "browser.tar.gz")); err == nil {
+		t.Fatal("browser archive must not exist in none mode")
+	}
+	put(t, filepath.Join(ws, "f"), "v2")
+	put(t, filepath.Join(br, "Default", "Preferences"), "newer-live")
+	if _, err := m.Rollback(context.Background(), "a", "c1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, filepath.Join(ws, "f")); got != "v1" {
+		t.Fatalf("workspace not restored: %q", got)
+	}
+	if got := get(t, filepath.Join(br, "Default", "Preferences")); got != "newer-live" {
+		t.Fatalf("the live browser profile must be left alone, got %q", got)
+	}
+}
+
+// A checkpoint made before the setting existed has no mode and holds the full profile.
+func TestOldCheckpointWithoutModeStillRestoresFullProfile(t *testing.T) {
+	m, _, _, br := setup(t, runtime.StateStopped)
+	m.SetCheckpointBrowser(BrowserFull)
+	put(t, filepath.Join(br, "Default", "Cookies"), "old")
+	if _, err := m.Checkpoint(context.Background(), "a", "c1", ""); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(m.checkpointDir("a", "c1"), "meta.json")
+	b, _ := os.ReadFile(meta)
+	b = []byte(strings.Replace(string(b), `"browser": "full",`, "", 1))
+	b = []byte(strings.Replace(string(b), `,
+  "browser": "full"`, "", 1))
+	os.WriteFile(meta, b, 0o600)
+	put(t, filepath.Join(br, "Default", "Cookies"), "changed")
+	m.SetCheckpointBrowser(BrowserNoLogins) // new default must not affect how an old one restores
+	if _, err := m.Rollback(context.Background(), "a", "c1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, filepath.Join(br, "Default", "Cookies")); got != "old" {
+		t.Fatalf("old checkpoint must restore the full profile, got %q", got)
+	}
+}

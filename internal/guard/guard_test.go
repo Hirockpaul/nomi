@@ -3,6 +3,7 @@ package guard
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -151,5 +152,44 @@ func TestAdminObservationIsNotAudited(t *testing.T) {
 	g.Authorize(ctx, Agent, "a", "screenshot", "") // and so are the agent's screenshots
 	if evs := events(t, path); len(evs) != 2 {
 		t.Fatalf("got %d events", len(evs))
+	}
+}
+
+// The person approving "type into a field" must see what will be typed, and the
+// audit log must record how much was typed, never the text itself.
+func TestApprovalShowsTypedTextButAuditDoesNot(t *testing.T) {
+	g, path := newGuard(t)
+	if _, err := g.Policies.Set("a", []byte("actions: [browser_type]\napproval_required: [browser_type]\n")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- g.AuthorizeShown(context.Background(), Agent, "a", "browser_type", "input[name=pw]",
+			Display{Approval: `type into input[name=pw]: "hunter2-secret"`, Audit: "input[name=pw] | 14 characters typed (text not recorded)"})
+	}()
+	deadline := time.Now().Add(time.Second)
+	for len(g.Approvals.List()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("approval never requested")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	p := g.Approvals.List()[0]
+	if !strings.Contains(p.Summary, "hunter2-secret") {
+		t.Fatalf("the approval must show the text to be typed, got %q", p.Summary)
+	}
+	g.Approvals.Decide(p.ID, true)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "hunter2-secret") {
+		t.Fatal("typed text leaked into the audit log")
+	}
+	if !strings.Contains(string(raw), "14 characters typed") {
+		t.Fatalf("audit should record how much was typed: %s", raw)
 	}
 }

@@ -219,6 +219,39 @@ N plus anything younger than D days; external destinations are plain directories
 (use a mounted share, or sync the encrypted files with a tool of your choice;
 they are safe to store anywhere without the key).
 
+## Browser reach, approvals and checkpoints (v0.1.0 field report)
+
+Reported by Tabarakul Islam Hazarika after installing v0.1.0.
+
+**The browser is reachable from `exec`.** Chromium runs as the same user as the
+agent's shell, so a shell can reach its DevTools port (`127.0.0.1:9222`), read the
+profile files and send input to the display. The `browser_*` rules and approvals
+therefore only govern the *structured* browser tools; they do not hold while `exec`
+is open. This is a boundary Nomi does **not** enforce today, in Docker or
+Firecracker mode. What exists: `nomi policy set` now warns when `exec` is allowed
+without an `exec.allow` list next to `browser_*` limits. To enforce browser limits,
+restrict `exec` or leave it out of `actions`. A real boundary needs Chromium under a
+separate user plus a non-network debugging channel (planned, not done; in Docker mode
+the whole container is one unprivileged user, so it needs the Firecracker runtime).
+
+**Approvals now show what will be typed.** A `browser_type` approval used to show only
+the CSS selector. It now shows the selector and the text (truncated at 300
+characters). The audit log records only how many characters were typed, never the
+text, because typed text can be a password. A person approving sees credentials the
+agent chose to type; Nomi's credential injection (which the agent never sees) is the
+way to avoid that.
+
+**Checkpoints no longer copy logged-in browser sessions by default.** Config
+`checkpoint_browser`: `no_logins` (default) leaves cookies, saved logins, form data
+and site storage out of `browser.tar.gz`; `full` keeps everything (the old behaviour);
+`none` archives no browser profile and a rollback leaves the live profile alone.
+Rolling back with `no_logins` restores preferences but logs you out of websites.
+Checkpoints made before this setting have no mode and still restore the full profile.
+Limits: this applies to Docker mode. The Firecracker runtime keeps the profile on the
+computer's own disk, which a checkpoint snapshots whole. The live profile
+(`~/.nomi/agents/<name>/browser`) is still plaintext on the host, and Nomi backups
+include it (they are encrypted to the backup key).
+
 ## Known limits (read these)
 
 - **Legacy mode has no authentication of the actor.** Until an administrator

@@ -13,6 +13,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/agent"
 	"github.com/Hirockpaul/nomi/internal/approval"
 	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/guard"
 	"github.com/Hirockpaul/nomi/internal/guest"
 	"github.com/Hirockpaul/nomi/internal/policy"
 	"github.com/Hirockpaul/nomi/internal/runtime"
@@ -86,7 +87,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 			arg = r.Selector
 		}
 		return "browser_" + r.Action, arg
-	}))
+	}, browserDisplay))
 	mux.HandleFunc("GET /api/v1/agents/{name}/checkpoints", s.listCheckpoints)
 	mux.HandleFunc("POST /api/v1/agents/{name}/checkpoints", s.createCheckpoint)
 	mux.HandleFunc("POST /api/v1/agents/{name}/rollback", s.rollback)
@@ -113,14 +114,18 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 
 // guestOp adapts a typed manager method into an authorized HTTP handler.
 // meta names the policy action and its main argument for a given request.
-func guestOp[Req, Resp any](s *Server, f func(context.Context, string, Req) (Resp, error), meta func(Req) (string, string)) http.HandlerFunc {
+func guestOp[Req, Resp any](s *Server, f func(context.Context, string, Req) (Resp, error), meta func(Req) (string, string), show ...func(Req) guard.Display) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req Req
 		if !decode(w, r, &req) {
 			return
 		}
 		action, arg := meta(req)
-		if !s.authorize(w, r, action, arg) {
+		var d guard.Display
+		if len(show) > 0 {
+			d = show[0](req)
+		}
+		if !s.authorize(w, r, action, arg, d) {
 			return
 		}
 		resp, err := f(r.Context(), r.PathValue("name"), req)
@@ -413,4 +418,25 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Action: "secret_delete", Result: "allowed", Detail: name})
 	}
 	respond(w, http.StatusOK, map[string]bool{"deleted": true}, err)
+}
+
+// browserDisplay says what a person approving a browser action must see. Typing is
+// policy-matched on the selector, but the approval shows the text, and the audit
+// log records only how much was typed (typed text can be a password).
+func browserDisplay(r guest.BrowserRequest) guard.Display {
+	switch r.Action {
+	case "type":
+		text := []rune(r.Text)
+		shown := string(text)
+		if len(text) > 300 {
+			shown = string(text[:300]) + fmt.Sprintf("… (%d more characters)", len(text)-300)
+		}
+		return guard.Display{
+			Approval: fmt.Sprintf("type into %s: %q", r.Selector, shown),
+			Audit:    fmt.Sprintf("%s | %d characters typed (text not recorded)", r.Selector, len(text)),
+		}
+	case "click":
+		return guard.Display{Approval: "click " + r.Selector}
+	}
+	return guard.Display{}
 }

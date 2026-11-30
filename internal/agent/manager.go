@@ -60,6 +60,19 @@ type Manager struct {
 	secrets     secrets.Backend
 	egressSpec  runtime.EgressSpec
 	locks       sync.Map // agent name -> *sync.Mutex; serializes lifecycle/checkpoint ops
+	ckptBrowser string   // what checkpoints keep of the browser profile (see BrowserNoLogins)
+}
+
+// SetCheckpointBrowser sets what checkpoints keep of the browser profile:
+// "full", "no_logins" (the default) or "none".
+func (m *Manager) SetCheckpointBrowser(mode string) { m.ckptBrowser = mode }
+
+func (m *Manager) browserMode() string {
+	switch m.ckptBrowser {
+	case BrowserFull, BrowserNone:
+		return m.ckptBrowser
+	}
+	return BrowserNoLogins
 }
 
 // NewManager builds a Manager. image is the guest image to run.

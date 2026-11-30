@@ -156,3 +156,33 @@ func TestInjectRulesValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestWarnsWhenOpenExecMakesBrowserLimitsMoot(t *testing.T) {
+	mk := func(doc string) Policy {
+		p, err := Parse([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// open exec plus a browser approval rule: warn
+	if w := mk("actions: [exec, browser_navigate, browser_type]\napproval_required: [\"browser_type\"]\n").Warnings(); len(w) != 1 {
+		t.Fatalf("want one warning, got %v", w)
+	}
+	// browser tools left out of actions with open exec: warn
+	if w := mk("actions: [exec, screenshot]\n").Warnings(); len(w) != 1 {
+		t.Fatalf("want one warning, got %v", w)
+	}
+	// exec restricted by an allowlist: no warning
+	if w := mk("actions: [exec, browser_type]\nexec:\n  allow: [\"ls *\"]\napproval_required: [\"browser_type\"]\n").Warnings(); len(w) != 0 {
+		t.Fatalf("unexpected warning: %v", w)
+	}
+	// no exec at all: no warning
+	if w := mk("actions: [browser_navigate, browser_type]\napproval_required: [\"browser_type\"]\n").Warnings(); len(w) != 0 {
+		t.Fatalf("unexpected warning: %v", w)
+	}
+	// open exec but the policy makes no browser promises: no warning
+	if w := mk("actions: [exec, browser_navigate, browser_text, browser_click, browser_type]\n").Warnings(); len(w) != 0 {
+		t.Fatalf("unexpected warning: %v", w)
+	}
+}

@@ -39,6 +39,12 @@ type Config struct {
 	// only) or "firecracker" (microVMs with their own kernel and no network
 	// device; needs KVM, see scripts/install-firecracker.sh).
 	Runtime string `yaml:"runtime"`
+	// CheckpointBrowser is what a checkpoint keeps of the browser profile:
+	// "no_logins" (default: cookies, saved logins and site storage are left out,
+	// so checkpoints do not become extra plaintext copies of logged-in sessions),
+	// "full", or "none". Docker mode only: Firecracker keeps the profile on the
+	// computer's own disk, which a checkpoint snapshots as a whole.
+	CheckpointBrowser string `yaml:"checkpoint_browser"`
 	// Firecracker sizing (ignored for docker).
 	FirecrackerMemoryMB int `yaml:"firecracker_memory_mb"`
 	FirecrackerVCPUs    int `yaml:"firecracker_vcpus"`
@@ -81,6 +87,7 @@ func Default(dataDir string) Config {
 		ApprovalTimeoutSec:  120,
 		DashboardPort:       7878,
 		Runtime:             "docker",
+		CheckpointBrowser:   "no_logins",
 		FirecrackerMemoryMB: 1024,
 		FirecrackerVCPUs:    2,
 		FirecrackerDataMB:   4096,
@@ -150,6 +157,11 @@ func (c Config) Validate() error {
 	case "docker", "firecracker":
 	default:
 		return fmt.Errorf("config: runtime must be docker or firecracker, got %q", c.Runtime)
+	}
+	switch c.CheckpointBrowser {
+	case "no_logins", "full", "none":
+	default:
+		return fmt.Errorf("config: checkpoint_browser must be no_logins, full or none, got %q", c.CheckpointBrowser)
 	}
 	if c.FirecrackerMemoryMB < 256 || c.FirecrackerMemoryMB > 65536 {
 		return fmt.Errorf("config: firecracker_memory_mb must be between 256 and 65536, got %d", c.FirecrackerMemoryMB)

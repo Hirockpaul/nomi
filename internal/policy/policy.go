@@ -347,3 +347,31 @@ func (s Store) Agents() []string {
 	}
 	return out
 }
+
+// Warnings lists things a valid policy does that its author probably does not
+// expect. They never block a policy; `nomi policy set` prints them.
+func (p Policy) Warnings() []string {
+	var w []string
+	execOpen := false
+	if _, ok := matchAny(p.Actions, "exec"); ok && len(p.Exec.Allow) == 0 {
+		execOpen = true
+	}
+	browserRules := false
+	for _, a := range []string{"browser_navigate", "browser_text", "browser_click", "browser_type"} {
+		if _, ok := matchAny(p.Actions, a); !ok {
+			browserRules = true
+		}
+	}
+	for _, r := range p.ApprovalRequired {
+		if act, _, _ := strings.Cut(r, ":"); strings.HasPrefix(act, "browser_") {
+			browserRules = true
+		}
+	}
+	if execOpen && browserRules {
+		w = append(w, "exec is allowed without an exec.allow list, so the agent can drive the browser itself "+
+			"(DevTools on 127.0.0.1:9222, the profile files and the display are all reachable from a shell). "+
+			"Your browser_* limits and approvals only cover the structured browser tools. To enforce them, "+
+			"restrict exec with exec.allow or leave exec out of actions. See docs/THREAT_MODEL.md.")
+	}
+	return w
+}
