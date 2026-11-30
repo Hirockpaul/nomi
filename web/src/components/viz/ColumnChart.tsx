@@ -11,16 +11,10 @@ export interface ColumnSeries {
   values: number[];
 }
 
-/** A rectangle with only its top corners rounded (data end rounded, baseline square). */
-function roundedTop(x: number, y: number, w: number, h: number, r: number): string {
-  const rr = Math.max(0, Math.min(r, h, w / 2));
-  return `M${x},${y + h}V${y + rr}Q${x},${y} ${x + rr},${y}H${x + w - rr}Q${x + w},${y} ${x + w},${y + rr}V${y + h}Z`;
-}
-
 /**
- * Stacked columns over time. Columns are at most 24px wide, grow from one
- * baseline, have a 4px rounded top, and a 2px surface gap separates stacked
- * segments. Hovering a column lifts it and lists every series' value.
+ * Stacked columns over time. Columns are at most 28px wide, grow from one
+ * ink baseline, are pastel with a 2px ink outline (the outline separates stacked
+ * segments). Hovering a column lifts it and lists every series' value.
  */
 export function ColumnChart({
   times,
@@ -50,7 +44,7 @@ export function ColumnChart({
 
   const max = niceCountMax(maxTotal);
   const slot = iw / n;
-  const colW = Math.min(24, slot * 0.7);
+  const colW = Math.min(28, slot * 0.7);
   const y = (v: number) => m.t + ih - (v / max) * ih;
   const xTicks = spreadIndices(n, Math.max(2, Math.min(5, Math.floor(iw / 90))));
 
@@ -86,6 +80,7 @@ export function ColumnChart({
             </text>
           </g>
         ))}
+        <line x1={m.l} x2={m.l + iw} y1={y(0)} y2={y(0)} stroke="var(--color-ink)" strokeWidth={2} />
         {xTicks.map((i, k) => (
           <text
             key={i}
@@ -110,16 +105,12 @@ export function ColumnChart({
                 const top = y(below + v);
                 const bottom = y(below);
                 below += v;
-                const gap = k === 0 ? 0 : 2; // 2px surface gap between stacked segments
-                const h = Math.max(3, bottom - top - gap);
-                const yy = bottom - gap - h;
-                const isTop = k === parts.length - 1;
+                void k;
+                const h = Math.max(3, bottom - top);
+                const yy = bottom - h;
                 const x0 = cx(i) - colW / 2;
-                return isTop ? (
-                  <path key={s.key} d={roundedTop(x0, yy, colW, h, 4)} fill={s.color} />
-                ) : (
-                  <rect key={s.key} x={x0} y={yy} width={colW} height={h} fill={s.color} />
-                );
+                // pastel fill + 2px ink outline: the outline carries the 3:1 contrast, the fill carries identity
+                return <rect key={s.key} x={x0} y={yy} width={colW} height={h} fill={s.color} stroke="var(--color-ink)" strokeWidth={2} strokeLinejoin="round" />;
               })}
               {/* the hit target is the whole slot, taller than the mark */}
               <rect
@@ -138,12 +129,11 @@ export function ColumnChart({
       {hover !== null && (
         <div
           role="status"
-          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border px-2.5 py-2 text-xs shadow-lg"
+          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border-2 border-ink px-2.5 py-2 text-xs shadow-pop"
           style={{
             left: flip ? undefined : cx(hover) + 14,
             right: flip ? width - cx(hover) + 14 : undefined,
-            background: "#111a2e",
-            borderColor: "var(--viz-grid)",
+            background: "var(--viz-tooltip)",
           }}
         >
           <div className="mb-1 tabular-nums" style={{ color: "var(--viz-text-3)" }}>
@@ -151,7 +141,7 @@ export function ColumnChart({
           </div>
           {series.map((s) => (
             <div key={s.key} className="flex items-center gap-2">
-              <span aria-hidden className="inline-block size-2 rounded-sm" style={{ background: s.color }} />
+              <span aria-hidden className="inline-block size-2.5 rounded-sm border-2 border-ink" style={{ background: s.color }} />
               <span className="font-semibold tabular-nums" style={{ color: "var(--viz-text)" }}>
                 {s.values[hover] ?? 0}
               </span>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, screenUrl, type Agent } from "../api";
 import { ago } from "../format";
+import { MascotShow } from "./Mascot";
 import { Button, Panel } from "./ui";
 
 const REFRESH_MS = 2000;
@@ -111,13 +112,17 @@ export function Screen({ agent, now, onStart }: { agent: Agent; now: number; onS
           ) : running && url && mode === "poll" ? (
             <img src={url} alt={`Screen of ${agent.name}`} className="size-full object-contain" />
           ) : (
-            <div className="grid size-full place-items-center p-6 text-center">
+            <div className="grid size-full place-items-center bg-cream p-6 text-center text-ink">
               {running ? (
-                <p className="text-sm text-slate-500">{err ? err : "Waiting for the first frame…"}</p>
+                <div className="flex flex-col items-center gap-2">
+                  <MascotShow size={96} />
+                  <p className="text-sm font-semibold">{err ? err : "Waiting for the first frame…"}</p>
+                </div>
               ) : (
-                <div className="space-y-3">
-                  <p className="text-sm text-slate-400">
-                    {agent.name} is <strong>{agent.state}</strong>.
+                <div className="flex flex-col items-center gap-3">
+                  <MascotShow size={120} />
+                  <p className="text-sm">
+                    {agent.name} is <strong className="font-extrabold">{agent.state}</strong>.
                   </p>
                   <Button tone="primary" onClick={onStart}>
                     Start computer

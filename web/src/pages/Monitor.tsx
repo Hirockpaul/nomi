@@ -51,7 +51,7 @@ const pct0 = (v: number) => `${Math.round(v)}%`;
 
 function Tile({ label, value, sub, tone, toneLabel, meter }: { label: string; value: ReactNode; sub?: ReactNode; tone?: Tone; toneLabel?: string; meter?: { value: number; max: number } }) {
   return (
-    <div className="viz-root rounded-xl border border-slate-800 p-4" style={{ background: "var(--viz-surface)" }}>
+    <div className="viz-root rounded-xl border-2 border-ink p-4 shadow-pop" style={{ background: "var(--viz-surface)" }}>
       <div className="text-xs" style={{ color: "var(--viz-text-2)" }}>
         {label}
       </div>
@@ -102,7 +102,7 @@ function ComputersPanel({ rows }: { rows: MonitorComputer[] }) {
               <td className="px-2 py-2 tabular-nums">{c.running ? pct(c.cpu) : "—"}</td>
               <td className="px-2 py-2">
                 {c.running && c.mem_limit > 0 ? (
-                  <div className="viz-root space-y-1">
+                  <div className="space-y-1">
                     <Meter value={c.mem_bytes} max={c.mem_limit} label={`${c.name} memory`} />
                     <div className="text-xs tabular-nums text-slate-400">
                       {bytes(c.mem_bytes)} of {bytes(c.mem_limit)}
@@ -177,7 +177,7 @@ export default function MonitorPage() {
     localStorage.setItem("nomi.window", String(sec));
   };
 
-  if (mon.error && !d) return <div role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-4 text-sm text-red-200">{mon.error.message}</div>;
+  if (mon.error && !d) return <div role="alert" className="rounded-xl border-2 border-ink bg-blush p-4 text-sm font-bold text-ink">{mon.error.message}</div>;
   if (!d) return <div className="px-4 py-10 text-center text-sm text-slate-500">Loading…</div>;
 
   const t = d.series.times;
@@ -211,24 +211,24 @@ export default function MonitorPage() {
     <div className="space-y-5" aria-busy={stale}>
       {/* one filter row, above everything it scopes */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="radiogroup" aria-label="Time window" className="flex rounded-lg border border-slate-800 text-sm">
+        <div role="radiogroup" aria-label="Time window" className="flex gap-2 text-sm">
           {WINDOWS.map((w) => (
             <button
               key={w.sec}
               role="radio"
               aria-checked={win === w.sec}
               onClick={() => pick(w.sec)}
-              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${win === w.sec ? "bg-slate-700 text-white" : "text-slate-400 hover:bg-slate-800"}`}
+              className={`pop rounded-full border-2 border-ink px-4 py-1 font-extrabold ${win === w.sec ? "bg-ink text-white" : "bg-sun text-ink"}`}
             >
               {w.label}
             </button>
           ))}
         </div>
-        <p className="text-xs text-slate-500">
+        <p className="text-xs font-semibold text-ink">
           nomid {d.daemon.version} · {d.daemon.runtime} runtime · up {duration(d.daemon.uptime_seconds)} · network {d.daemon.egress ? "through the egress proxy" : "disabled"} · updated {hhmmss(Date.parse(d.generated_at))}
         </p>
         {d.sampler_error && (
-          <p role="status" className="inline-flex items-center gap-1.5 text-xs text-amber-300">
+          <p role="status" className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
             <StatusIcon tone="warning" /> Some measurements are unavailable: {d.sampler_error}
           </p>
         )}
@@ -236,7 +236,7 @@ export default function MonitorPage() {
 
       {/* headline numbers */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" style={{ opacity: stale ? 0.6 : 1 }}>
-        <Tile label="Computers running" value={<>{running}<span className="text-lg font-normal text-slate-500"> of {d.computers.length}</span></>} sub={d.computers.length === 0 ? "none created yet" : `${d.computers.length - running} stopped`} />
+        <Tile label="Computers running" value={<>{running}<span className="text-lg font-normal" style={{ color: "var(--viz-text-3)" }}> of {d.computers.length}</span></>} sub={d.computers.length === 0 ? "none created yet" : `${d.computers.length - running} stopped`} />
         <Tile label="Waiting for you" value={d.totals.pending_approvals} tone={d.totals.pending_approvals > 0 ? "warning" : "good"} toneLabel={d.totals.pending_approvals > 0 ? "needs a decision" : "nothing waiting"} sub="approval requests" />
         <Tile label="Blocked" value={d.totals.blocked} tone={d.totals.blocked > 0 ? "critical" : "good"} toneLabel={d.totals.blocked > 0 ? "review below" : "nothing blocked"} sub={`in the last ${WINDOWS.find((w) => w.sec === win)?.label}`} />
         <Tile label="Host memory" value={pct(hostMemPct)} meter={{ value: d.host.mem_used, max: d.host.mem_total }} sub={`${bytes(d.host.mem_used)} of ${bytes(d.host.mem_total)}`} />
@@ -279,9 +279,9 @@ export default function MonitorPage() {
           title="Activity"
           subtitle={`events per ${duration(a.step_seconds)} · ${d.totals.agent_actions} agent actions, ${d.totals.network_allowed} network requests`}
           legend={[
-            { label: "Agent actions", color: "var(--series-1)", kind: "box" },
-            { label: "Admin actions", color: "var(--series-2)", kind: "box" },
-            { label: "Network requests", color: "var(--series-3)", kind: "box" },
+            { label: "Agent actions", color: "var(--fill-1)", kind: "box" },
+            { label: "Admin actions", color: "var(--fill-2)", kind: "box" },
+            { label: "Network requests", color: "var(--fill-3)", kind: "box" },
           ]}
           stale={stale}
           chart={
@@ -289,9 +289,9 @@ export default function MonitorPage() {
               times={a.times}
               ariaLabel="Events over time by kind"
               series={[
-                { key: "agent", label: "Agent actions", color: "var(--series-1)", values: a.agent },
-                { key: "admin", label: "Admin actions", color: "var(--series-2)", values: a.admin },
-                { key: "network", label: "Network requests", color: "var(--series-3)", values: a.network },
+                { key: "agent", label: "Agent actions", color: "var(--fill-1)", values: a.agent },
+                { key: "admin", label: "Admin actions", color: "var(--fill-2)", values: a.admin },
+                { key: "network", label: "Network requests", color: "var(--fill-3)", values: a.network },
               ]}
             />
           }
@@ -302,7 +302,7 @@ export default function MonitorPage() {
           icon={<StatusIcon tone="critical" />}
           subtitle="policy denials, rejected approvals, refused network requests"
           stale={stale}
-          chart={<ColumnChart times={a.times} ariaLabel="Blocked actions over time" emptyText="Nothing was blocked in this window." series={[{ key: "blocked", label: "Blocked", color: "var(--status-critical)", values: a.blocked }]} />}
+          chart={<ColumnChart times={a.times} ariaLabel="Blocked actions over time" emptyText="Nothing was blocked in this window." series={[{ key: "blocked", label: "Blocked", color: "var(--fill-bad)", values: a.blocked }]} />}
           table={blockedTable}
         />
       </div>

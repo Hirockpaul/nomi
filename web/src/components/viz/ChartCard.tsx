@@ -27,7 +27,7 @@ export function ChartCard({
   const [view, setView] = useState<"chart" | "table">("chart");
   return (
     <section
-      className="viz-root rounded-xl border border-slate-800 p-4 transition-opacity"
+      className="viz-root rounded-xl border-2 border-ink p-4 shadow-pop transition-opacity"
       style={{ background: "var(--viz-surface)", opacity: stale ? 0.6 : 1 }}
       aria-label={title}
     >
@@ -43,14 +43,14 @@ export function ChartCard({
             </p>
           )}
         </div>
-        <div role="group" aria-label={`${title} view`} className="flex shrink-0 rounded-md border border-slate-800 text-xs">
+        <div role="group" aria-label={`${title} view`} className="flex shrink-0 gap-1.5 text-xs">
           {(["chart", "table"] as const).map((v) => (
             <button
               key={v}
               aria-pressed={view === v}
               onClick={() => setView(v)}
-              className={`px-2 py-0.5 capitalize first:rounded-l-md last:rounded-r-md ${
-                view === v ? "bg-slate-700 text-white" : "text-slate-400 hover:bg-slate-800"
+              className={`pop rounded-full border-2 border-ink px-2.5 py-0.5 font-extrabold capitalize ${
+                view === v ? "bg-ink text-white" : "bg-sun text-ink"
               }`}
             >
               {v}
@@ -64,7 +64,7 @@ export function ChartCard({
             <li key={l.label} className="flex items-center gap-1.5">
               <span
                 aria-hidden
-                className={l.kind === "box" ? "inline-block size-2.5 rounded-sm" : "inline-block h-0.5 w-3.5 rounded-full"}
+                className={l.kind === "box" ? "inline-block size-3 rounded-sm border-2 border-ink" : "inline-block h-0.5 w-3.5 rounded-full"}
                 style={{ background: l.color }}
               />
               {l.label}

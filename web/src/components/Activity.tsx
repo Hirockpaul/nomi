@@ -6,6 +6,14 @@ import { Badge, Empty, Panel, resultTone } from "./ui";
 
 type Filter = "all" | "agent" | "decisions" | "network" | "admin";
 
+// Avatar fill per actor; white initial on the darker fills, always with the actor name in the subtitle.
+const avatar: Record<string, string> = {
+  agent: "bg-[#c2410c]",
+  admin: "bg-[#1d5fd1]",
+  egress: "bg-[#0f7a55]",
+  system: "bg-[#7c3aed]",
+};
+
 const filters: { id: Filter; label: string; test: (e: AuditEvent) => boolean }[] = [
   { id: "all", label: "All", test: () => true },
   { id: "agent", label: "Agent actions", test: (e) => e.actor === "agent" && e.action !== "network" },
@@ -38,7 +46,7 @@ export function Activity({ agent }: { agent: string }) {
               role="tab"
               aria-selected={filter === f.id}
               onClick={() => setFilter(f.id)}
-              className={`rounded-md px-2 py-1 text-xs ${filter === f.id ? "bg-slate-700 text-white" : "text-slate-400 hover:bg-slate-800"}`}
+              className={`pop rounded-full border-2 border-ink px-2.5 py-0.5 text-xs font-extrabold ${filter === f.id ? "bg-ink text-white" : "bg-sun text-ink"}`}
             >
               {f.label}
             </button>
@@ -54,32 +62,31 @@ export function Activity({ agent }: { agent: string }) {
         <Empty>Nothing here yet for this filter.</Empty>
       ) : (
         <div className="max-h-[28rem] overflow-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-slate-900 text-xs text-slate-500">
-              <tr>
-                <th className="px-4 py-2 font-medium">Time</th>
-                <th className="px-2 py-2 font-medium">Who</th>
-                <th className="px-2 py-2 font-medium">Action</th>
-                <th className="px-2 py-2 font-medium">Result</th>
-                <th className="px-4 py-2 font-medium">Detail</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {rows.map((e) => (
-                <tr key={e.seq} className={e.actor === "egress" && e.result === "allowed" ? "text-slate-500" : ""}>
-                  <td className="whitespace-nowrap px-4 py-1.5 font-mono text-xs tabular-nums text-slate-400">{clock(e.time)}</td>
-                  <td className="px-2 py-1.5 text-slate-400">{e.actor}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 font-medium">{e.action}</td>
-                  <td className="px-2 py-1.5">
-                    <Badge tone={resultTone(e.result)}>{e.result.replace("_", " ")}</Badge>
-                  </td>
-                  <td className="max-w-0 truncate px-4 py-1.5 font-mono text-xs text-slate-400" title={e.detail}>
-                    {e.detail}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <p className="px-4 pb-1 pt-3 text-xs font-bold text-slate-500">Recent events</p>
+          <ul>
+            {rows.map((e) => (
+              <li key={e.seq} className={`flex items-center gap-3 px-4 py-2.5 ${e.actor === "egress" && e.result === "allowed" ? "opacity-70" : ""}`}>
+                <span
+                  aria-hidden
+                  title={e.actor}
+                  className={`grid size-9 shrink-0 place-items-center rounded-full border-2 border-ink text-sm font-extrabold text-white ${avatar[e.actor] ?? "bg-slate-600"}`}
+                >
+                  {(e.actor[0] ?? "?").toUpperCase()}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-extrabold">{e.action}</p>
+                  <p className="truncate font-mono text-xs text-slate-400" title={e.detail}>
+                    {e.actor}
+                    {e.detail ? ` · ${e.detail}` : ""}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span className="font-mono text-[10px] font-bold tabular-nums text-slate-500">{clock(e.time)}</span>
+                  <Badge tone={resultTone(e.result)}>{e.result.replace("_", " ")}</Badge>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </Panel>
