@@ -66,6 +66,8 @@ go vet ./...
 gofmt -l .
 ```
 
+Install: `scripts/install.sh [--check|--smoke|--no-start|--prefix DIR|--data-dir DIR]` (idempotent; builds, links `nomi`/`nomid` into `~/.local/bin`, starts the daemon, verifies; never runs `admin init`, `secret init` or `backup init`). The agent skill that drives it is `skills/install-nomi/SKILL.md` (kept outside `.claude/`, which is git-ignored). Tested on this machine: `--check`, a simulated Docker failure, a full install plus `--smoke` against a running daemon, and an install that starts a fresh daemon. Not tested: a machine without Go or Docker installed, or macOS.
+
 Run: `./bin/nomid &` then `./bin/nomi status`. Use `--data-dir <tmp>` for throwaway state.
 
 Guest image (needed once, and after changing `cmd/nomi-guestd`): `./scripts/build-guest-image.sh` (builds `nomi-guest:dev`).

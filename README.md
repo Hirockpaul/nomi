@@ -8,7 +8,22 @@ Runtimes: Docker (dev, trusted agents only) and Firecracker microVMs (needs KVM)
 Agents connect over MCP (`nomi mcp`). Humans use the CLI, a loopback web
 dashboard and an interactive terminal.
 
-## Quick start
+## Easy install
+
+```bash
+git clone https://github.com/Hirockpaul/nomi.git && cd nomi
+scripts/install.sh --check     # look only; changes nothing
+scripts/install.sh --smoke     # install, then prove it works with a throwaway computer
+```
+
+Needs Linux or WSL2, Docker and Go. The script never turns on authentication or
+creates keys; it prints those steps for you.
+
+**Using an AI agent?** Point it at `skills/install-nomi/SKILL.md` (or copy that folder
+into `~/.claude/skills/`) and ask it to install Nomi. It runs the same script and
+reports the real output.
+
+## Quick start (manual)
 
 ```bash
 go build -o bin/ ./cmd/nomi ./cmd/nomid
