@@ -1,23 +1,66 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Montserrat", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Retro desktop palette. Ink is used for every outline and hard shadow. */
+  --color-cream: #efe6d2;
+  --color-cream-2: #e2d6bb;
+  --color-wave: #9fd6d0;
+  --color-ink: #1f2430;
+  --color-sun: #ffc933;
+  --color-mint: #7fd8b0;
+  --color-blush: #ff9fb8;
+  --color-tangerine: #ff7a3d;
+  --color-sky: #6f94ff;
+
+  --shadow-pop: 3px 3px 0 var(--color-ink);
+  --shadow-pop-lg: 5px 5px 0 var(--color-ink);
 }
 
 html, body, #root { height: 100%; }
-body { @apply bg-slate-950 text-slate-200 antialiased; }
+
+/* Cream wallpaper with two soft teal waves. Pure CSS data URI, so the strict
+   CSP (no external images) is not affected. */
+body {
+  @apply bg-cream text-slate-200 antialiased;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='800' viewBox='0 0 1200 800' preserveAspectRatio='none'%3E%3Cpath d='M0 120C220 40 380 260 620 200S1000 60 1200 160V330C1000 250 820 400 600 360S220 220 0 330Z' fill='%239fd6d0'/%3E%3Cpath d='M0 560C240 470 420 700 660 640S1020 500 1200 600V800H0Z' fill='%239fd6d0'/%3E%3C/svg%3E");
+  background-size: cover;
+  background-attachment: fixed;
+}
+/* faint dot paper over the wallpaper */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(31, 36, 48, 0.13) 1.2px, transparent 1.4px);
+  background-size: 22px 22px;
+  z-index: 0;
+}
+#root { position: relative; z-index: 1; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; }
+.dark-surface :focus-visible { outline-color: var(--color-sun); }
+
+/* Chunky press: the button sinks into its own shadow. */
+.pop { box-shadow: 0 3px 0 var(--color-ink); transition: transform 80ms, box-shadow 80ms; }
+.pop:hover:not(:disabled) { transform: translate(0, -1px); box-shadow: 0 4px 0 var(--color-ink); }
+.pop:active:not(:disabled) { transform: translate(0, 3px); box-shadow: 0 0 0 var(--color-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pop, .pop:hover:not(:disabled), .pop:active:not(:disabled) { transition: none; transform: none; }
+}
 
 /* Chart tokens. Categorical slots 1-4 (dark steps) validated with the data-viz
    validator against the card surface: worst adjacent CVD distance 8.4, normal
    vision 19.8, all >= 3:1. Order is fixed: color follows the entity. */
-.viz-root,
 :root {
   color-scheme: dark;
   --viz-surface: #0a1022;
+  --viz-tooltip: #111a2e;
   --viz-text: #e2e8f0;
   --viz-text-2: #94a3b8;
   --viz-text-3: #64748b;
@@ -32,4 +75,89 @@ button:disabled { cursor: not-allowed; }
   --status-warning: #fab219;
   --status-serious: #ec835a;
   --status-critical: #d03b3b;
+}
+
+/* Monitor cards sit on cream. Same four hues, stepped darker for a light surface
+   and validated with the data-viz validator against #fffaf0: worst adjacent CVD
+   9.4, normal vision 25.4, every mark >= 3:1. Status colors are darker steps for
+   the same reason and always ship with an icon and a label. */
+.viz-root {
+  color-scheme: light;
+  --viz-surface: #ffffff;
+  --viz-tooltip: #fffaf0;
+  --fill-1: #e4e2fb; /* lavender */
+  --fill-2: #fdeeb4; /* butter */
+  --fill-3: #d4f6f2; /* mint */
+  --fill-4: #fde3ea; /* pink */
+  --fill-bad: #ffb3b3;
+  --viz-text: #1f2430;
+  --viz-text-2: #3d4452;
+  --viz-text-3: #5b6270;
+  --viz-grid: #e6dcc4;
+  --series-1: #1d5fd1;
+  --series-2: #c2410c;
+  --series-3: #0f7a55;
+  --series-4: #7c3aed;
+  --seq-fill: #1d5fd1;
+  --seq-track: #d9e3f7;
+  --status-good: #0f7a55;
+  --status-warning: #a85a00;
+  --status-serious: #c2410c;
+  --status-critical: #b91c1c;
+}
+
+/* Light window body (white card, ink text). Tailwind v4 colors are CSS variables,
+   so remapping the slate scale here flips every slate-* utility used inside. */
+.light-surface {
+  --color-slate-100: #1f2430;
+  --color-slate-200: #1f2430;
+  --color-slate-300: #2c3341;
+  --color-slate-400: #4b5262;
+  --color-slate-500: #5b6270;
+  --color-slate-600: #8a8f9c;
+  --color-slate-700: #d8cfba;
+  --color-slate-800: #ebe3cf;
+  --color-slate-900: #fffaf0;
+  --color-slate-950: #ffffff;
+  color: var(--color-ink);
+}
+
+/* Creature motion: slow blink, floating "z" and "?". Off for reduced motion. */
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+.blob-blink { animation: blink 4s infinite; }
+.blob-z, .blob-bob { animation: bob 2.4s ease-in-out infinite; }
+/* Checkpoint "stamp": drops in big, thumps down, then the saved tag fades. */
+@keyframes stamp { 0% { transform: scale(1.5) rotate(-6deg); opacity: 0; } 60% { transform: scale(0.96); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes tag { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pop-in { 0% { transform: translateY(-10px) scale(0.97); opacity: 0; } 70% { transform: translateY(2px); opacity: 1; } 100% { transform: none; } }
+.stamp-in { animation: stamp 380ms ease-out; background: color-mix(in srgb, var(--color-sun) 35%, transparent); }
+.stamp-badge { animation: tag 1500ms ease-out forwards; }
+.pop-in { animation: pop-in 320ms ease-out; }
+/* Mascot logo motion */
+@keyframes logo-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+@keyframes logo-shadow { 0%, 100% { transform: scaleX(1); opacity: 0.14; } 50% { transform: scaleX(0.88); opacity: 0.1; } }
+@keyframes logo-sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes logo-wave { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-12deg); } }
+@keyframes logo-blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.1); } }
+.logo-bob { animation: logo-bob 2.6s ease-in-out infinite; }
+.logo-shadow { animation: logo-shadow 2.6s ease-in-out infinite; transform-origin: 52px 110px; }
+.logo-sway { animation: logo-sway 3.2s ease-in-out infinite; }
+.logo-arm { animation: logo-wave 3.2s ease-in-out infinite; }
+.logo-blink { animation: logo-blink 4.5s infinite; }
+@keyframes logo-wave-big { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-22deg); } }
+@keyframes twinkle { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.45); opacity: 0.5; } }
+@keyframes orb { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05) translateY(-1px); } }
+@keyframes mascot-pop { 0% { transform: scale(0.8) translateY(6px); opacity: 0; } 60% { transform: scale(1.06); opacity: 1; } 100% { transform: none; } }
+.logo-wave-big { animation: logo-wave-big 1.4s ease-in-out infinite; }
+.logo-twinkle { animation: twinkle 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.logo-twinkle-2 { animation-delay: 0.5s; }
+.logo-twinkle-3 { animation-delay: 1s; }
+.logo-orb { animation: orb 2.4s ease-in-out infinite; }
+.mascot-pop { animation: mascot-pop 380ms ease-out; }
+.lift { transition: transform 120ms; }
+.lift:hover { transform: translateY(-2px) rotate(-1deg); }
+@media (prefers-reduced-motion: reduce) {
+  .blob-blink, .blob-z, .blob-bob, .lift, .stamp-in, .stamp-badge, .pop-in, .logo-bob, .logo-shadow, .logo-sway, .logo-arm, .logo-blink, .logo-wave-big, .logo-twinkle, .logo-orb, .mascot-pop { animation: none; transition: none; }
+  .lift:hover { transform: none; }
 }

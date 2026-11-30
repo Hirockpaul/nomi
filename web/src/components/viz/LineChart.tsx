@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { hhmm, hhmmss } from "../../format";
 import { niceMax, separate, spreadIndices } from "./scales";
 import { useWidth } from "./useWidth";
@@ -36,6 +36,8 @@ export function LineChart({ times, series, format, yMax, height = 190, ariaLabel
   const wrap = useRef<HTMLDivElement>(null);
   const width = useWidth(wrap);
   const [hover, setHover] = useState<number | null>(null);
+  const gid = useId().replace(/:/g, "");
+  const wash = !!area && series.length === 1; // single-series wash: ink line, yellow gradient, orange marker
 
   const labelEnds = series.length >= 2 && series.length <= 4;
   const n = times.length;
@@ -145,10 +147,17 @@ export function LineChart({ times, series, format, yMax, height = 190, ariaLabel
           </text>
         ))}
 
-        {area && series.length === 1 && paths[0].area && <path d={paths[0].area} fill={series[0].color} opacity={0.1} />}
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="var(--color-sun)" stopOpacity={0.9} />
+            <stop offset="1" stopColor="var(--color-sun)" stopOpacity={0.05} />
+          </linearGradient>
+        </defs>
+        <line x1={m.l} x2={m.l + iw} y1={m.t + ih} y2={m.t + ih} stroke="var(--color-ink)" strokeWidth={2} />
+        {wash && paths[0].area && <path d={paths[0].area} fill={`url(#${gid})`} />}
         {paths.map(({ s, d, dots }) => (
           <g key={s.key}>
-            {d && <path d={d} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
+            {d && <path d={d} fill="none" stroke={wash ? "var(--color-ink)" : s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
             {dots.map(([px, py], i) => (
               <circle key={i} cx={px} cy={py} r={4} fill={s.color} stroke="var(--viz-surface)" strokeWidth={2} />
             ))}
@@ -159,7 +168,7 @@ export function LineChart({ times, series, format, yMax, height = 190, ariaLabel
         {ends.map((e, k) =>
           e ? (
             <g key={series[k].key}>
-              <circle cx={x(e.i)} cy={y(e.v)} r={4} fill={series[k].color} stroke="var(--viz-surface)" strokeWidth={2} />
+              <circle cx={x(e.i)} cy={y(e.v)} r={wash ? 5 : 4} fill={wash ? "var(--color-tangerine)" : series[k].color} stroke={wash ? "var(--color-ink)" : "var(--viz-surface)"} strokeWidth={2} />
               {labelEnds && (
                 <text x={x(e.i) + 10} y={labelYs[k] + 4} fontSize={11} fill="var(--viz-text-2)">
                   {series[k].label.length > 12 ? series[k].label.slice(0, 11) + "…" : series[k].label}
@@ -171,10 +180,10 @@ export function LineChart({ times, series, format, yMax, height = 190, ariaLabel
 
         {hover !== null && (
           <g pointerEvents="none">
-            <line x1={x(hover)} x2={x(hover)} y1={m.t} y2={m.t + ih} stroke="var(--viz-text-3)" strokeWidth={1} />
+            <line x1={x(hover)} x2={x(hover)} y1={m.t} y2={m.t + ih} stroke="var(--color-ink)" strokeWidth={1.5} strokeDasharray="2 3" />
             {series.map((s) =>
               s.values[hover] !== null ? (
-                <circle key={s.key} cx={x(hover)} cy={y(s.values[hover] as number)} r={4} fill={s.color} stroke="var(--viz-surface)" strokeWidth={2} />
+                <circle key={s.key} cx={x(hover)} cy={y(s.values[hover] as number)} r={wash ? 5 : 4} fill={wash ? "var(--color-tangerine)" : s.color} stroke={wash ? "var(--color-ink)" : "var(--viz-surface)"} strokeWidth={2} />
               ) : null,
             )}
           </g>
@@ -184,12 +193,11 @@ export function LineChart({ times, series, format, yMax, height = 190, ariaLabel
       {hover !== null && (
         <div
           role="status"
-          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border px-2.5 py-2 text-xs shadow-lg"
+          className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-lg border-2 border-ink px-2.5 py-2 text-xs shadow-pop"
           style={{
             left: flip ? undefined : tipLeft + 12,
             right: flip ? width - tipLeft + 12 : undefined,
-            background: "#111a2e",
-            borderColor: "var(--viz-grid)",
+            background: "var(--viz-tooltip)",
           }}
         >
           <div className="mb-1 tabular-nums" style={{ color: "var(--viz-text-3)" }}>
