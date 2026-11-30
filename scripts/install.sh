@@ -65,7 +65,20 @@ if [ "$MODE" = release ]; then
   if command -v curl >/dev/null 2>&1; then FETCH=curl; elif command -v wget >/dev/null 2>&1; then FETCH=wget; else FETCH=""; bad "need curl or wget to download the release"; fi
   command -v tar >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 && ok "release mode: $FETCH, tar, sha256sum (no Go needed)" || bad "need tar and sha256sum"
 elif command -v go >/dev/null 2>&1; then
-  ok "go $(go version | awk '{print $3}') (go.mod wants $(awk '/^go /{print $2}' go.mod); newer toolchains are fetched automatically)"
+  GO_NEED=$(awk '/^go /{print $2}' go.mod)
+  GO_HAVE=$(go env GOVERSION | sed -E 's/^go([0-9]+(\.[0-9]+)*).*/\1/')
+  GO_TC=$(go env GOTOOLCHAIN)
+  ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+  if ! ver_lt "$GO_HAVE" "$GO_NEED"; then
+    ok "go $GO_HAVE (go.mod wants $GO_NEED)"
+  elif ver_lt "$GO_HAVE" "1.21"; then
+    bad "Go $GO_HAVE is too old to fetch the toolchain Nomi needs ($GO_NEED). Install a current Go from https://go.dev/dl/, or run this again with --release (no Go needed)."
+  elif [ "$GO_TC" = "local" ] || [ "${GO_TC#local}" != "$GO_TC" ]; then
+    # Some distributions (for example Fedora) ship Go with GOTOOLCHAIN=local, which forbids downloading a newer toolchain.
+    bad "Go $GO_HAVE is older than the $GO_NEED that go.mod needs, and your Go is set to GOTOOLCHAIN=$GO_TC, which forbids fetching a newer toolchain. Do one of: (1) install Go $GO_NEED or newer from https://go.dev/dl/, (2) run with GOTOOLCHAIN=auto in front of this script (it then downloads Go $GO_NEED), or (3) use --release (no Go needed)."
+  else
+    ok "go $GO_HAVE (go.mod wants $GO_NEED; GOTOOLCHAIN=$GO_TC will download it during the build, which needs network access)"
+  fi
 else
   bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), or run this again with --release to use prebuilt binaries instead."
 fi

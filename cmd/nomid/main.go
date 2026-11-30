@@ -112,7 +112,9 @@ func run() error {
 				return err
 			}
 		}
-		mgr.EnableEgress(egress.NewStore(filepath.Join(egressDir, "rules.json")),
+		store := egress.NewStore(filepath.Join(egressDir, "rules.json"))
+		store.AckPath = filepath.Join(logsDir, "rules.applied") // the proxy confirms new rules here
+		mgr.EnableEgress(store,
 			egress.CAStore{Dir: filepath.Join(egressDir, "ca")},
 			runtime.EgressSpec{Image: cfg.GuestImage, RulesDir: egressDir, LogsDir: logsDir, SecretsDir: secretStore.ProxyDir()})
 		// Proxy decisions flow into the same tamper-evident audit log.

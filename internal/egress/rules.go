@@ -3,12 +3,16 @@
 package egress
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 )
 
 // BasePort is the first per-agent proxy port.
@@ -49,7 +53,14 @@ type Rules struct {
 type Store struct {
 	mu   sync.Mutex
 	path string
+	// AckPath is the file the proxy writes the hash of the rules it has applied
+	// to. When set, Set waits (briefly) until the new rules are live.
+	AckPath string
+	last    string // hash of the file as last saved
 }
+
+// applyWait bounds how long Set waits for the proxy to pick up new rules.
+const applyWait = 3 * time.Second
 
 // NewStore returns a Store for the rules file at path.
 func NewStore(path string) *Store { return &Store{path: path} }
@@ -81,7 +92,29 @@ func (s *Store) save(r Rules) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
+	sum := sha256.Sum256(b)
+	s.last = hex.EncodeToString(sum[:])
 	return os.Rename(tmp, s.path)
+}
+
+// waitApplied blocks until the proxy reports it applied the rules with this
+// hash. It returns quietly if there is no proxy to ask (no ack file yet) or it
+// does not answer in time: the rules are saved either way and the proxy picks
+// them up within a fraction of a second.
+func (s *Store) waitApplied(stamp string) {
+	if s.AckPath == "" || stamp == "" {
+		return
+	}
+	if _, err := os.Stat(s.AckPath); err != nil {
+		return // the proxy has never run
+	}
+	deadline := time.Now().Add(applyWait)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(s.AckPath); err == nil && strings.TrimSpace(string(b)) == stamp {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 // Ensure returns the agent's rules, allocating a proxy port on first use. With
@@ -134,18 +167,30 @@ func (s *Store) Set(agent string, allow []string, ports []int, inject []InjectRu
 	if _, err := s.Ensure(agent); err != nil {
 		return err
 	}
+	stamp, err := s.set(agent, allow, ports, inject)
+	if err != nil {
+		return err
+	}
+	s.waitApplied(stamp) // return only once the new rules are live
+	return nil
+}
+
+func (s *Store) set(agent string, allow []string, ports []int, inject []InjectRule) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.load()
 	if err != nil {
-		return err
+		return "", err
 	}
 	a := r.Agents[agent]
 	a.Allow = append([]string{}, allow...)
 	a.Ports = append([]int(nil), ports...)
 	a.Inject = append([]InjectRule(nil), inject...)
 	r.Agents[agent] = a
-	return s.save(r)
+	if err := s.save(r); err != nil {
+		return "", err
+	}
+	return s.last, nil
 }
 
 // Remove forgets an agent (its port is freed and the proxy stops listening).
