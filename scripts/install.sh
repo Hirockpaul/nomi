@@ -8,6 +8,8 @@
 #   scripts/install.sh --check      look only: report what is missing, change nothing
 #   scripts/install.sh              install
 #   scripts/install.sh --smoke      install, then create/run/delete a throwaway computer
+#   scripts/install.sh --release    no Go needed: download prebuilt binaries and the guest
+#                                   image of the latest GitHub release (or --release v0.1.0)
 #
 # Options: --prefix DIR (default ~/.local/bin)  --no-start  --data-dir DIR
 set -uo pipefail
@@ -15,15 +17,18 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 PREFIX="$HOME/.local/bin"
-CHECK=0; SMOKE=0; START=1; DATA_DIR=""
+CHECK=0; SMOKE=0; START=1; DATA_DIR=""; MODE=source; REL=""
+REPO="Hirockpaul/nomi"
+IMAGE_REPO="ghcr.io/hirockpaul/nomi-guest"
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK=1 ;;
     --smoke) SMOKE=1 ;;
     --no-start) START=0 ;;
+    --release) MODE=release; if [ -n "${2:-}" ] && [ "${2#-}" = "$2" ]; then REL="$2"; shift; fi ;;
     --prefix) PREFIX="${2:?--prefix needs a directory}"; shift ;;
     --data-dir) DATA_DIR="${2:?--data-dir needs a directory}"; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -56,10 +61,13 @@ else
   bad "Docker is not installed. Install Docker Engine (or Docker Desktop with WSL integration), then run this again."
 fi
 
-if command -v go >/dev/null 2>&1; then
+if [ "$MODE" = release ]; then
+  if command -v curl >/dev/null 2>&1; then FETCH=curl; elif command -v wget >/dev/null 2>&1; then FETCH=wget; else FETCH=""; bad "need curl or wget to download the release"; fi
+  command -v tar >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 && ok "release mode: $FETCH, tar, sha256sum (no Go needed)" || bad "need tar and sha256sum"
+elif command -v go >/dev/null 2>&1; then
   ok "go $(go version | awk '{print $3}') (go.mod wants $(awk '/^go /{print $2}' go.mod); newer toolchains are fetched automatically)"
 else
-  bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), then run this again."
+  bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), or run this again with --release to use prebuilt binaries instead."
 fi
 
 FREE_KB=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')
@@ -78,38 +86,78 @@ fi
 die() { echo; echo "${R}Install stopped: $*${N}" >&2; exit 1; }
 
 # ------------------------------------------------------------------------ build
-step "Building nomi and nomid"
-mkdir -p bin
-go build -o bin/ ./cmd/nomi ./cmd/nomid || die "go build failed (see the output above)"
-ok "bin/nomi, bin/nomid"
+if [ "$MODE" = release ]; then
+  case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) die "no prebuilt release for $(uname -m)" ;; esac
+  get() { if [ "$FETCH" = curl ]; then curl -fsSL "$1" -o "$2"; else wget -q "$1" -O "$2"; fi; }
+  step "Finding the release"
+  if [ -z "$REL" ]; then
+    TMPJ=$(mktemp); get "https://api.github.com/repos/$REPO/releases/latest" "$TMPJ" 2>/dev/null \
+      || die "could not look up the latest release (is there one yet? try --release vX.Y.Z, or build from source without --release)"
+    REL=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$TMPJ" | head -1); rm -f "$TMPJ"
+    [ -n "$REL" ] || die "no release found for $REPO. Build from source instead (run without --release)."
+  fi
+  case "$REL" in v*) ;; *) REL="v$REL" ;; esac
+  ok "release $REL ($ARCH)"
 
-step "Building the guest image (nomi-guest:dev)"
-./scripts/build-guest-image.sh >/tmp/nomi-guest-build.$$ 2>&1 \
-  || { tail -20 /tmp/nomi-guest-build.$$; rm -f /tmp/nomi-guest-build.$$; die "guest image build failed (output above)"; }
-rm -f /tmp/nomi-guest-build.$$
-ok "image nomi-guest:dev"
+  step "Downloading and verifying binaries"
+  WORK=$(mktemp -d); trap 'rm -rf "${WORK:-}"' EXIT
+  TAR="nomi_${REL#v}_linux_${ARCH}.tar.gz"
+  BASE="${NOMI_RELEASE_URL_BASE:-https://github.com/$REPO/releases/download/$REL}"   # override only for testing
+  get "$BASE/$TAR" "$WORK/$TAR" || die "download failed: $BASE/$TAR"
+  get "$BASE/SHA256SUMS" "$WORK/SHA256SUMS" || die "download failed: $BASE/SHA256SUMS"
+  WANT=$(awk -v f="$TAR" '$2==f || $2=="*"f {print $1}' "$WORK/SHA256SUMS")
+  HAVE=$(sha256sum "$WORK/$TAR" | awk '{print $1}')
+  [ -n "$WANT" ] && [ "$WANT" = "$HAVE" ] || die "checksum mismatch for $TAR (wanted '$WANT', got '$HAVE'). Not installing."
+  ok "checksum matches (this catches corruption; it is not a separate signature)"
+  tar -xzf "$WORK/$TAR" -C "$WORK" nomi nomid || die "could not unpack $TAR"
+  mkdir -p "$PREFIX"
+  for b in nomi nomid; do install -m 0755 "$WORK/$b" "$PREFIX/$b.new" && mv -f "$PREFIX/$b.new" "$PREFIX/$b"; done
+  ok "installed nomi and nomid into $PREFIX"
+
+  step "Pulling the guest image"
+  docker pull "$IMAGE_REPO:$REL" >/dev/null 2>&1 \
+    || die "could not pull $IMAGE_REPO:$REL. The package may still be private, or the release has no image. Build from source instead (run without --release)."
+  docker tag "$IMAGE_REPO:$REL" nomi-guest:dev && ok "image nomi-guest:dev (from $IMAGE_REPO:$REL)"
+  NOMI="$PREFIX/nomi"; NOMID="$PREFIX/nomid"
+else
+step "Building nomi and nomid"
+  mkdir -p bin
+  go build -o bin/ ./cmd/nomi ./cmd/nomid || die "go build failed (see the output above)"
+  ok "bin/nomi, bin/nomid"
+  
+  step "Building the guest image (nomi-guest:dev)"
+  ./scripts/build-guest-image.sh >/tmp/nomi-guest-build.$$ 2>&1 \
+    || { tail -20 /tmp/nomi-guest-build.$$; rm -f /tmp/nomi-guest-build.$$; die "guest image build failed (output above)"; }
+  rm -f /tmp/nomi-guest-build.$$
+  ok "image nomi-guest:dev"
+  
+  NOMI="$ROOT/bin/nomi"; NOMID="$ROOT/bin/nomid"
+fi
 
 # ------------------------------------------------------------------ put on PATH
 step "Putting nomi and nomid on your PATH"
 mkdir -p "$PREFIX"
-for b in nomi nomid; do ln -sfn "$ROOT/bin/$b" "$PREFIX/$b"; done
-ok "linked into $PREFIX"
+if [ "$MODE" = source ]; then
+  for b in nomi nomid; do ln -sfn "$ROOT/bin/$b" "$PREFIX/$b"; done
+  ok "linked into $PREFIX"
+else
+  ok "installed into $PREFIX"
+fi
 case ":$PATH:" in
   *":$PREFIX:"*) ;;
   *) warn "$PREFIX is not on your PATH. Add this line to ~/.bashrc or ~/.zshrc, then open a new shell:  export PATH=\"$PREFIX:\$PATH\"" ;;
 esac
-NOMI="$ROOT/bin/nomi"
 
 # ------------------------------------------------------------------ the daemon
 step "Daemon"
 if [ "$START" = 0 ]; then
   warn "skipped (--no-start). Start it with: nomid &"
 elif "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1; then
-  ok "nomid is already running. It keeps running the old build until you restart it (stop it, then start ./bin/nomid again). Running computers are not touched by this script."
+  ok "nomid is already running. It keeps running the old build until you restart it (stop it, then start nomid again). Running computers are not touched by this script."
 else
   LOG="${DATA_DIR:-$HOME/.nomi}/nomid.log"
   mkdir -p "$(dirname "$LOG")"
-  nohup "$ROOT/bin/nomid" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} >"$LOG" 2>&1 &
+  nohup "$NOMID" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} >"$LOG" 2>&1 &
   for _ in $(seq 1 20); do "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1 && break; sleep 0.5; done
   if "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1; then ok "nomid started (log: $LOG)"
   else tail -15 "$LOG" 2>/dev/null; die "nomid did not come up; see $LOG"; fi
@@ -129,7 +177,7 @@ if [ "$SMOKE" = 1 ] && [ "$START" = 1 ]; then
     warn "a computer named $S already exists; not touching it. Skipping the smoke test."
   else
     cleanup() { "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent delete "$S" --purge >/dev/null 2>&1; }
-    trap cleanup EXIT
+    trap 'cleanup; rm -rf "${WORK:-}"' EXIT
     if "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent create "$S" >/dev/null 2>&1 \
        && "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent start "$S" >/dev/null 2>&1; then
       OUT=$("$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} exec "$S" -- echo nomi-works 2>&1)
