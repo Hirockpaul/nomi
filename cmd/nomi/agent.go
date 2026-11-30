@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -12,6 +13,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/client"
 	"github.com/Hirockpaul/nomi/internal/config"
 	"github.com/Hirockpaul/nomi/internal/guest"
+	"github.com/Hirockpaul/nomi/internal/policy"
 )
 
 // exitError makes main exit with a specific code without extra output.
@@ -47,16 +49,22 @@ func newAgentCmd(load func() (config.Config, error)) *cobra.Command {
 	agent := &cobra.Command{Use: "agent", Short: "Manage agent computers"}
 	agent.AddCommand(newTokenCmd(load))
 
-	agent.AddCommand(&cobra.Command{
-		Use: "create <name>", Short: "Create an agent computer (stopped)", Args: cobra.ExactArgs(1),
+	var netPreset string
+	createCmd := &cobra.Command{
+		Use: "create <name> [--network none|web-dev|open]", Short: "Create an agent computer (stopped)", Args: cobra.ExactArgs(1),
 		RunE: run(func(ctx context.Context, c *client.Client, cmd *cobra.Command, args []string) error {
-			a, err := c.CreateAgent(ctx, args[0])
+			a, err := c.CreateAgentWithNetwork(ctx, args[0], netPreset)
 			if err == nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s (%s); workspace: %s\n", a.Name, a.State, a.Workspace)
+				if netPreset == "open" {
+					fmt.Fprintln(cmd.OutOrStdout(), "network: OPEN INTERNET (any website on ports 80/443; private and metadata addresses stay blocked; every request is audited)")
+				}
 			}
 			return err
 		}),
-	})
+	}
+	createCmd.Flags().StringVar(&netPreset, "network", "", "network preset: "+strings.Join(policy.PresetNames(), ", ")+" (default: the daemon's default_network, normally none)")
+	agent.AddCommand(createCmd)
 	agent.AddCommand(&cobra.Command{
 		Use: "list", Short: "List agents",
 		RunE: run(func(ctx context.Context, c *client.Client, cmd *cobra.Command, _ []string) error {

@@ -47,8 +47,14 @@ type Policy struct {
 		Deny []string `yaml:"deny,omitempty"`
 	} `yaml:"exec"`
 	Network struct {
-		// Allow lists destination host globs reachable through the egress proxy.
-		// Empty means no network access.
+		// Mode is "allowlist" (default: only the hosts in Allow) or "open" (any
+		// host on the allowed ports, still only through the egress proxy; the
+		// private, loopback, link-local and metadata ranges stay blocked). It is
+		// a deliberate choice: "*" in Allow is refused.
+		Mode string `yaml:"mode,omitempty"`
+		// Allow lists destination host globs reachable through the egress proxy:
+		// "example.com" (that host only) or "*.example.com" (that host and every
+		// subdomain). Empty (with mode allowlist) means no network access.
 		Allow []string `yaml:"allow,omitempty"`
 		// Ports lists allowed destination ports (default 80 and 443).
 		Ports []int `yaml:"ports,omitempty"`
@@ -146,7 +152,15 @@ func (p Policy) Validate() error {
 			}
 		}
 	}
+	switch p.Network.Mode {
+	case "", NetworkAllowlist, NetworkOpen:
+	default:
+		return fmt.Errorf("policy: network.mode must be allowlist or open, got %q", p.Network.Mode)
+	}
 	for _, h := range p.Network.Allow {
+		if h == "*" {
+			return errors.New(`policy: network.allow "*" is not accepted; to allow the open internet say so explicitly with network.mode: open (private and metadata addresses stay blocked)`)
+		}
 		if !hostRe.MatchString(h) {
 			return fmt.Errorf("policy: network.allow %q must be a host like example.com or *.example.com", h)
 		}
@@ -293,6 +307,12 @@ func Marshal(p Policy) ([]byte, error) { return yaml.Marshal(p) }
 type Store struct{ Dir string }
 
 func (s Store) path(agent string) string { return filepath.Join(s.Dir, agent+".yaml") }
+
+// Exists reports whether the agent has its own policy file.
+func (s Store) Exists(agent string) bool {
+	_, err := os.Stat(s.path(agent))
+	return err == nil
+}
 
 // Load returns the agent's policy, or Default if it has none. A policy file
 // that exists but is invalid is an error (never silently replaced by a

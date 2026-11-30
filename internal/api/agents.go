@@ -37,6 +37,14 @@ type RollbackRequest struct {
 // CreateAgentRequest is the body of POST /api/v1/agents.
 type CreateAgentRequest struct {
 	Name string `json:"name"`
+	// Network is a network preset ("none", "web-dev", "open"); empty means the
+	// daemon's default_network.
+	Network string `json:"network,omitempty"`
+}
+
+// NetworkRequest is the body of PUT /api/v1/agents/{name}/network.
+type NetworkRequest struct {
+	Preset string `json:"preset"`
 }
 
 // workspaceRoot is where the guest resolves relative file paths.
@@ -95,6 +103,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/agents/{name}/policy", s.admin(s.getPolicy))
 	mux.HandleFunc("PUT /api/v1/agents/{name}/policy", s.admin(s.setPolicy))
+	mux.HandleFunc("PUT /api/v1/agents/{name}/network", s.admin(s.setNetwork))
 	mux.HandleFunc("GET /api/v1/approvals", s.admin(s.listApprovals))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/approve", s.admin(s.decideApproval(true)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
@@ -138,7 +147,11 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	a, err := s.agents.Create(r.Context(), req.Name)
+	a, err := s.agents.CreateWithNetwork(r.Context(), req.Name, req.Network)
+	if err == nil && req.Network == "open" && s.deps.Audit != nil {
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: req.Name, Action: "network_mode", Result: "allowed",
+			Detail: "created with open internet access (private and metadata ranges stay blocked)"})
+	}
 	respond(w, http.StatusCreated, a, err)
 }
 
@@ -298,6 +311,25 @@ func (s *Server) setPolicy(w http.ResponseWriter, r *http.Request) {
 	_, err := s.agents.SetPolicy(r.Context(), r.PathValue("name"), []byte(doc.Policy))
 	if err == nil && s.deps.Audit != nil {
 		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: r.PathValue("name"), Action: "policy_set", Result: "allowed"})
+	}
+	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
+// setNetwork switches a computer to a network preset. Choosing "open" is its own
+// audit event so it is easy to find later.
+func (s *Server) setNetwork(w http.ResponseWriter, r *http.Request) {
+	var req NetworkRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	name := r.PathValue("name")
+	_, err := s.agents.SetNetworkPreset(r.Context(), name, req.Preset)
+	if err == nil && s.deps.Audit != nil {
+		action, detail := "network_preset", "network preset set to "+req.Preset
+		if req.Preset == "open" {
+			action, detail = "network_mode", "open internet access enabled (private and metadata ranges stay blocked)"
+		}
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: name, Action: action, Result: "allowed", Detail: detail})
 	}
 	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
 }

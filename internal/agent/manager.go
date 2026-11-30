@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,7 +62,12 @@ type Manager struct {
 	egressSpec  runtime.EgressSpec
 	locks       sync.Map // agent name -> *sync.Mutex; serializes lifecycle/checkpoint ops
 	ckptBrowser string   // what checkpoints keep of the browser profile (see BrowserNoLogins)
+	defaultNet  string   // network preset for new computers when none is asked for
 }
+
+// SetDefaultNetwork sets the network preset new computers get when the caller
+// does not choose one ("none" if unset).
+func (m *Manager) SetDefaultNetwork(preset string) { m.defaultNet = preset }
 
 // SetCheckpointBrowser sets what checkpoints keep of the browser profile:
 // "full", "no_logins" (the default) or "none".
@@ -104,8 +110,26 @@ func (m *Manager) view(c runtime.Computer) Agent {
 
 // Create provisions a computer (stopped) with persistent workspace and browser dirs.
 func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
+	return m.CreateWithNetwork(ctx, name, "")
+}
+
+// CreateWithNetwork creates a computer and gives it a network preset (see
+// policy.Presets). An empty preset means the daemon's default_network, which is
+// applied only when the computer has no policy of its own yet (so recreating a
+// computer never silently rewrites its policy); an explicit preset always applies.
+func (m *Manager) CreateWithNetwork(ctx context.Context, name, preset string) (Agent, error) {
 	if err := ValidateName(name); err != nil {
 		return Agent{}, err
+	}
+	explicit := preset != ""
+	if !explicit {
+		preset = m.defaultNet
+	}
+	if preset == "" {
+		preset = "none"
+	}
+	if !policy.ValidPreset(preset) {
+		return Agent{}, fmt.Errorf("%w: unknown network preset %q (choose from: %s)", ErrInvalid, preset, strings.Join(policy.PresetNames(), ", "))
 	}
 	ok, err := m.rt.ImageExists(ctx, m.image)
 	if err != nil {
@@ -120,6 +144,22 @@ func (m *Manager) Create(ctx context.Context, name string) (Agent, error) {
 			if err := os.MkdirAll(d, 0o700); err != nil {
 				return Agent{}, fmt.Errorf("create %s: %w", d, err)
 			}
+		}
+	}
+	if preset != "none" && (explicit || !m.policies.Exists(name)) {
+		pol, err := m.policies.Load(name)
+		if err != nil {
+			return Agent{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if err := pol.ApplyPreset(preset); err != nil {
+			return Agent{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		doc, err := policy.Marshal(pol)
+		if err != nil {
+			return Agent{}, err
+		}
+		if _, err := m.policies.Set(name, doc); err != nil {
+			return Agent{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 	}
 	port, caFile, err := m.prepareNetwork(ctx, name)
@@ -404,7 +444,35 @@ func (m *Manager) SyncEgress(name string) error {
 	for _, r := range pol.Network.Inject {
 		inject = append(inject, egress.InjectRule{Host: r.Host, Header: r.Header, Value: r.Value})
 	}
-	return m.egress.Set(name, pol.Network.Allow, pol.Network.Ports, inject)
+	return m.egress.SetRules(name, egress.AgentRules{
+		Allow:  pol.Network.Allow,
+		Ports:  pol.Network.Ports,
+		Inject: inject,
+		Open:   pol.Network.Mode == policy.NetworkOpen,
+	})
+}
+
+// SetNetworkPreset replaces a computer's network access with a preset ("none",
+// "web-dev", "open"), keeping the rest of its policy, and applies it live.
+func (m *Manager) SetNetworkPreset(ctx context.Context, name, preset string) (policy.Policy, error) {
+	if err := ValidateName(name); err != nil {
+		return policy.Policy{}, err
+	}
+	if _, err := m.rt.Inspect(ctx, name); err != nil {
+		return policy.Policy{}, err
+	}
+	pol, err := m.policies.Load(name)
+	if err != nil {
+		return pol, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := pol.ApplyPreset(preset); err != nil {
+		return pol, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	doc, err := policy.Marshal(pol)
+	if err != nil {
+		return pol, err
+	}
+	return m.SetPolicy(ctx, name, doc)
 }
 
 // GetPolicy returns the agent's effective policy document.

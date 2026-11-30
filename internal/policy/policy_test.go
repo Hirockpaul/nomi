@@ -186,3 +186,63 @@ func TestWarnsWhenOpenExecMakesBrowserLimitsMoot(t *testing.T) {
 		t.Fatalf("unexpected warning: %v", w)
 	}
 }
+
+func TestNetworkModeAndPresets(t *testing.T) {
+	if _, err := Parse([]byte("actions: [exec]\nnetwork:\n  mode: open\n")); err != nil {
+		t.Fatalf("open mode must be accepted: %v", err)
+	}
+	if _, err := Parse([]byte("actions: [exec]\nnetwork:\n  mode: wide\n")); err == nil {
+		t.Fatal("unknown mode must be refused")
+	}
+	if _, err := Parse([]byte("actions: [exec]\nnetwork:\n  allow: [\"*\"]\n")); err == nil || !strings.Contains(err.Error(), "network.mode: open") {
+		t.Fatalf("a bare * must be refused with a pointer to mode: open, got %v", err)
+	}
+	p := Default()
+	if err := p.ApplyPreset("web-dev"); err != nil {
+		t.Fatal(err)
+	}
+	if p.Network.Mode != "" || len(p.Network.Allow) == 0 {
+		t.Fatalf("web-dev should be an allowlist: %+v", p.Network)
+	}
+	if err := p.ApplyPreset("open"); err != nil || p.Network.Mode != NetworkOpen || len(p.Network.Allow) != 0 {
+		t.Fatalf("open: %v %+v", err, p.Network)
+	}
+	if err := p.ApplyPreset("none"); err != nil || p.Network.Mode != "" || len(p.Network.Allow) != 0 {
+		t.Fatalf("none: %v %+v", err, p.Network)
+	}
+	if err := p.ApplyPreset("everything"); err == nil {
+		t.Fatal("unknown preset must be refused")
+	}
+	// every preset must produce a valid policy
+	for _, name := range PresetNames() {
+		q := Default()
+		if err := q.ApplyPreset(name); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Validate(); err != nil {
+			t.Errorf("preset %s gives an invalid policy: %v", name, err)
+		}
+	}
+}
+
+// Applying a preset must keep the hosts credential injection depends on.
+func TestApplyPresetKeepsInjectionHostsInAllowlist(t *testing.T) {
+	p := Default()
+	p.Network.Allow = []string{"api.example.com"}
+	p.Network.Inject = []InjectRule{{Host: "api.example.com", Header: "Authorization", Value: "Bearer {{secret:TOKEN}}"}}
+	if err := p.ApplyPreset("none"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("policy invalid after preset: %v", err)
+	}
+	found := false
+	for _, h := range p.Network.Allow {
+		if h == "api.example.com" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("injection host dropped from the allowlist")
+	}
+}

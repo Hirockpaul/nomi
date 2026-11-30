@@ -181,8 +181,18 @@ func agentPath(name, suffix string) string { return "/api/v1/agents/" + url.Path
 
 // CreateAgent provisions a new agent computer.
 func (c *Client) CreateAgent(ctx context.Context, name string) (agent.Agent, error) {
+	return c.CreateAgentWithNetwork(ctx, name, "")
+}
+
+// CreateAgentWithNetwork creates an agent with a network preset ("" = the daemon's default).
+func (c *Client) CreateAgentWithNetwork(ctx context.Context, name, preset string) (agent.Agent, error) {
 	var a agent.Agent
-	return a, c.do(ctx, http.MethodPost, "/api/v1/agents", api.CreateAgentRequest{Name: name}, &a)
+	return a, c.do(ctx, http.MethodPost, "/api/v1/agents", api.CreateAgentRequest{Name: name, Network: preset}, &a)
+}
+
+// SetNetworkPreset switches an agent to a network preset and applies it live.
+func (c *Client) SetNetworkPreset(ctx context.Context, name, preset string) error {
+	return c.do(ctx, http.MethodPut, agentPath(name, "/network"), api.NetworkRequest{Preset: preset}, nil)
 }
 
 // ListAgents lists agents.

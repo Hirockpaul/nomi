@@ -252,6 +252,39 @@ computer's own disk, which a checkpoint snapshots whole. The live profile
 (`~/.nomi/agents/<name>/browser`) is still plaintext on the host, and Nomi backups
 include it (they are encrypted to the backup key).
 
+## Network presets and open-internet mode
+
+Every computer starts with no network (default-deny). Easier ways to open it up,
+all still through the egress proxy:
+
+- `nomi network presets` lists them: `none`, `web-dev` (GitHub, PyPI, npm, Go,
+  crates.io, Debian mirrors) and `open`.
+- `nomi agent create <name> --network web-dev`, or `default_network` in
+  `config.yaml` for computers created without a flag (an existing policy file is
+  never overwritten by the default).
+- `nomi network set <agent> <preset>` switches a running computer, keeping the rest
+  of its policy.
+- In a policy file: `network.mode: open`. A bare `"*"` in `network.allow` is refused
+  on purpose; open must be a visible, deliberate choice.
+
+`open` means any website on the allowed ports (default 80 and 443). It does **not**
+weaken: the private, loopback, link-local and cloud-metadata block (checked after DNS,
+so a name that resolves into a private range is refused), the port limit, per-computer
+proxy ports, or credential injection (its hosts must still be listed). Every request
+is still an audit event, and choosing `open` writes its own `network_mode` audit event.
+What it does mean: an agent with open internet can send data to any host, which is
+what a prompt-injected agent would do; use it only for agents you trust with that.
+
+`*.example.com` now matches `example.com` itself as well as every subdomain
+(`a.example.com`, `a.b.example.com`); `example.com` matches only itself. Look-alikes
+(`evilexample.com`) never match.
+
+`nomi policy set` and the proxy: the proxy now rechecks its rules every 250 ms and
+confirms to the daemon which rules it applied, and the daemon waits (up to 3 s) for
+that confirmation, so a request made right after `policy set` already sees the new
+rules. Computers whose proxy container predates this build keep the old behaviour
+(no confirmation, up to about a second) until the proxy container is recreated.
+
 ## Known limits (read these)
 
 - **Legacy mode has no authentication of the actor.** Until an administrator

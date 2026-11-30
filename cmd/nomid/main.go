@@ -87,6 +87,7 @@ func run() error {
 	}
 	mgr := agent.NewManager(rt, cfg.Runtime, cfg.DataDir, cfg.GuestImage)
 	mgr.SetCheckpointBrowser(cfg.CheckpointBrowser)
+	mgr.SetDefaultNetwork(cfg.DefaultNetwork)
 	mgr.SetPolicies(pols)
 	secretsDir := filepath.Join(cfg.DataDir, "secrets")
 	if err := os.MkdirAll(secretsDir, 0o700); err != nil {

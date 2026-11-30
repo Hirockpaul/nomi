@@ -65,3 +65,27 @@ func TestSetDoesNotWaitWithoutProxy(t *testing.T) {
 		t.Fatalf("Set stalled %v with no proxy", time.Since(start))
 	}
 }
+
+// Open-internet mode lets any host through the proxy, but only on the allowed
+// ports, and never to private, loopback, link-local or metadata addresses.
+func TestOpenModeAllowsAnyHostButNotPrivateRanges(t *testing.T) {
+	p := New(filepath.Join(t.TempDir(), "rules.json"), io.Discard)
+	p.rules = Rules{Agents: map[string]AgentRules{
+		"open":   {Port: 3200, Open: true},
+		"closed": {Port: 3201, Allow: []string{"example.com"}},
+	}}
+	if ok, _ := p.decide("open", "anything.example.org", 443); !ok {
+		t.Error("open mode must allow any host on an allowed port")
+	}
+	if ok, _ := p.decide("open", "anything.example.org", 22); ok {
+		t.Error("open mode must still enforce ports (default 80 and 443)")
+	}
+	if ok, _ := p.decide("closed", "anything.example.org", 443); ok {
+		t.Error("an allowlist agent must not be affected by another agent being open")
+	}
+	for _, addr := range []string{"169.254.169.254:80", "127.0.0.1:443", "10.1.2.3:443", "192.168.0.10:80", "[::1]:443", "[fd00::1]:443"} {
+		if _, err := p.dialAddr(context.Background(), addr); err == nil || !strings.Contains(err.Error(), "blocked") {
+			t.Errorf("%s must stay blocked in open mode, got %v", addr, err)
+		}
+	}
+}

@@ -36,7 +36,9 @@ func TestHostAllowed(t *testing.T) {
 	allow := []string{"github.com", "*.python.org"}
 	for h, want := range map[string]bool{
 		"github.com": true, "GitHub.com": true, "github.com.": true, "api.github.com": false,
-		"docs.python.org": true, "python.org": false, "evilpython.org": false, "x.evil.org": false, "": false,
+		// "*.python.org" covers python.org itself and every subdomain, but not look-alikes
+		"docs.python.org": true, "a.b.python.org": true, "python.org": true, "PYTHON.org.": true,
+		"evilpython.org": false, "python.org.evil.com": false, "xpython.org": false, "x.evil.org": false, "": false,
 	} {
 		if got := HostAllowed(allow, h); got != want {
 			t.Errorf("HostAllowed(%q)=%v want %v", h, got, want)

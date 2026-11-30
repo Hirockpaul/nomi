@@ -315,14 +315,17 @@ func (p *Proxy) agentRules(agent string) (AgentRules, bool) {
 	return a, ok
 }
 
-// HostAllowed reports whether host matches an allow entry. "*.x.com" matches
-// subdomains of x.com but not x.com itself.
+// HostAllowed reports whether host matches an allow entry. "*.x.com" matches x.com
+// itself and every subdomain of it (a.x.com, a.b.x.com); "x.com" matches only x.com.
 func HostAllowed(allow []string, host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return false
+	}
 	for _, pat := range allow {
 		pat = strings.ToLower(pat)
 		if strings.HasPrefix(pat, "*.") {
-			if strings.HasSuffix(host, pat[1:]) && len(host) > len(pat)-1 {
+			if host == pat[2:] || strings.HasSuffix(host, pat[1:]) {
 				return true
 			}
 		} else if pat == host {
@@ -349,6 +352,9 @@ func (p *Proxy) decide(agent, host string, port int) (bool, string) {
 	}
 	if !okPort {
 		return false, fmt.Sprintf("port %d is not allowed", port)
+	}
+	if a.Open {
+		return true, "" // open-internet mode: any host; private and metadata ranges are still refused after DNS
 	}
 	if !HostAllowed(a.Allow, host) {
 		return false, "host is not in the agent's network allowlist"

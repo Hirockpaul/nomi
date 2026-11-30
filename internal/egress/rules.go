@@ -27,8 +27,13 @@ type AgentRules struct {
 	// this agent only on its own interface inside that subnet, so one agent
 	// cannot reach another agent's proxy port (or use its allowlist).
 	Subnet string `json:"subnet,omitempty"`
-	// Allow lists destination hosts: "example.com" or "*.example.com".
+	// Allow lists destination hosts: "example.com" (just that host) or
+	// "*.example.com" (that host and every subdomain).
 	Allow []string `json:"allow"`
+	// Open lets the agent reach any host (still only through this proxy, still
+	// never the private, loopback, link-local or metadata ranges). Set only by
+	// an explicit policy choice; every request stays in the audit log.
+	Open bool `json:"open,omitempty"`
 	// Ports lists allowed destination ports (default 80, 443).
 	Ports []int `json:"ports,omitempty"`
 	// Inject lists credential-injection rules. Values are templates such as
@@ -164,10 +169,16 @@ func (s *Store) SetSubnet(agent, subnet string) error {
 
 // Set replaces an agent's allowlist, keeping its port.
 func (s *Store) Set(agent string, allow []string, ports []int, inject []InjectRule) error {
+	return s.SetRules(agent, AgentRules{Allow: allow, Ports: ports, Inject: inject})
+}
+
+// SetRules replaces an agent's allowlist, ports, injection rules and open flag,
+// keeping its proxy port and subnet.
+func (s *Store) SetRules(agent string, r AgentRules) error {
 	if _, err := s.Ensure(agent); err != nil {
 		return err
 	}
-	stamp, err := s.set(agent, allow, ports, inject)
+	stamp, err := s.set(agent, r)
 	if err != nil {
 		return err
 	}
@@ -175,7 +186,7 @@ func (s *Store) Set(agent string, allow []string, ports []int, inject []InjectRu
 	return nil
 }
 
-func (s *Store) set(agent string, allow []string, ports []int, inject []InjectRule) (string, error) {
+func (s *Store) set(agent string, in AgentRules) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.load()
@@ -183,9 +194,10 @@ func (s *Store) set(agent string, allow []string, ports []int, inject []InjectRu
 		return "", err
 	}
 	a := r.Agents[agent]
-	a.Allow = append([]string{}, allow...)
-	a.Ports = append([]int(nil), ports...)
-	a.Inject = append([]InjectRule(nil), inject...)
+	a.Allow = append([]string{}, in.Allow...)
+	a.Ports = append([]int(nil), in.Ports...)
+	a.Inject = append([]InjectRule(nil), in.Inject...)
+	a.Open = in.Open
 	r.Agents[agent] = a
 	if err := s.save(r); err != nil {
 		return "", err
