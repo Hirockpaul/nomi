@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Hirockpaul/nomi/internal/runtime"
@@ -27,6 +28,42 @@ type Checkpoint struct {
 	// Bytes is the size of the archived workspace and browser profile. The
 	// computer's own disk snapshot is held by the runtime and not counted here.
 	Bytes int64 `json:"archive_bytes"`
+	// Browser says what of the browser profile the archive holds: "full",
+	// "no_logins" (cookies, saved logins and site storage left out) or "none".
+	// Empty means a checkpoint from before this setting: the full profile.
+	Browser string `json:"browser,omitempty"`
+}
+
+// Browser profile modes for checkpoints (config: checkpoint_browser).
+const (
+	BrowserFull     = "full"
+	BrowserNoLogins = "no_logins"
+	BrowserNone     = "none"
+)
+
+// loginStores are Chromium profile entries that hold sessions, saved logins and
+// per-site data. Any path element with one of these names is left out of a
+// "no_logins" archive.
+var loginStores = map[string]bool{
+	"Cookies": true, "Cookies-journal": true, "Extension Cookies": true, "Extension Cookies-journal": true,
+	"Login Data": true, "Login Data-journal": true, "Login Data For Account": true, "Login Data For Account-journal": true,
+	"Web Data": true, "Web Data-journal": true, "Account Web Data": true, "Account Web Data-journal": true,
+	"Affiliation Database": true, "Affiliation Database-journal": true,
+	"Trust Tokens": true, "Trust Tokens-journal": true,
+	"Sessions_Encrypted": true, "Sync Data": true,
+	"Network":       true, // holds Cookies, Reporting and NEL, Trust Tokens, transport state
+	"Local Storage": true, "Session Storage": true, "IndexedDB": true, "Sessions": true,
+	"Service Worker": true, "File System": true, "databases": true, "WebStorage": true,
+}
+
+// isLoginStore reports whether a profile-relative path is login or per-site data.
+func isLoginStore(rel string) bool {
+	for _, part := range strings.Split(rel, "/") {
+		if loginStores[part] {
+			return true
+		}
+	}
+	return false
 }
 
 // RollbackResult describes a completed rollback.
@@ -163,12 +200,24 @@ func (m *Manager) checkpointLocked(ctx context.Context, name, id, note string) (
 
 	ws, br := m.dirs(name)
 	var total int64
+	browserMode := m.browserMode()
 	hostVolumes := m.rt.Capabilities().HostVolumes
 	if hostVolumes {
-		for _, a := range []struct{ dir, file string }{{ws, "workspace.tar.gz"}, {br, "browser.tar.gz"}} {
-			n, aerr := storage.Archive(a.dir, filepath.Join(partial, a.file))
+		n, aerr := storage.Archive(ws, filepath.Join(partial, "workspace.tar.gz"))
+		if aerr != nil {
+			return cp, fmt.Errorf("archive workspace.tar.gz: %w", aerr)
+		}
+		total += n
+		switch browserMode {
+		case BrowserNone:
+		default:
+			var skip func(string) bool
+			if browserMode == BrowserNoLogins {
+				skip = isLoginStore
+			}
+			n, aerr := storage.ArchiveFiltered(br, filepath.Join(partial, "browser.tar.gz"), skip)
 			if aerr != nil {
-				return cp, fmt.Errorf("archive %s: %w", a.file, aerr)
+				return cp, fmt.Errorf("archive browser.tar.gz: %w", aerr)
 			}
 			total += n
 		}
@@ -179,6 +228,9 @@ func (m *Manager) checkpointLocked(ctx context.Context, name, id, note string) (
 	snapshotted = true
 
 	cp = Checkpoint{ID: id, Agent: name, Note: note, CreatedAt: time.Now().UTC(), WasRunning: running, Bytes: total}
+	if hostVolumes {
+		cp.Browser = browserMode
+	}
 	b, _ := json.MarshalIndent(cp, "", "  ")
 	if err := os.WriteFile(filepath.Join(partial, "meta.json"), b, 0o600); err != nil {
 		return cp, err
@@ -220,7 +272,8 @@ func (m *Manager) Rollback(ctx context.Context, name, id string, noBackup bool) 
 	}
 	defer m.lock(name)()
 
-	if _, err := m.loadCheckpoint(name, id); err != nil {
+	cpMeta, err := m.loadCheckpoint(name, id)
+	if err != nil {
 		return res, err
 	}
 	dir := m.checkpointDir(name, id)
@@ -241,12 +294,19 @@ func (m *Manager) Rollback(ctx context.Context, name, id string, noBackup bool) 
 		if err != nil {
 			return res, fmt.Errorf("checkpoint %q is unusable: %w", id, err)
 		}
-		stagedBR, err = storage.Stage(filepath.Join(dir, "browser.tar.gz"), br)
-		if err != nil {
-			stagedWS.Abort()
-			return res, fmt.Errorf("checkpoint %q is unusable: %w", id, err)
+		if cpMeta.Browser != BrowserNone { // "none": the live browser profile is left as it is
+			stagedBR, err = storage.Stage(filepath.Join(dir, "browser.tar.gz"), br)
+			if err != nil {
+				stagedWS.Abort()
+				return res, fmt.Errorf("checkpoint %q is unusable: %w", id, err)
+			}
 		}
-		abort = func() { stagedWS.Abort(); stagedBR.Abort() }
+		abort = func() {
+			stagedWS.Abort()
+			if stagedBR != nil {
+				stagedBR.Abort()
+			}
+		}
 	}
 
 	c, err := m.rt.Inspect(ctx, name)
@@ -282,8 +342,10 @@ func (m *Manager) Rollback(ctx context.Context, name, id string, noBackup bool) 
 			abort()
 			return res, fmt.Errorf("restore workspace: %w%s", err, recovery)
 		}
-		if err := stagedBR.Commit(); err != nil {
-			return res, fmt.Errorf("restore browser profile: %w%s", err, recovery)
+		if stagedBR != nil {
+			if err := stagedBR.Commit(); err != nil {
+				return res, fmt.Errorf("restore browser profile: %w%s", err, recovery)
+			}
 		}
 	}
 	port, caFile, err := m.prepareNetwork(ctx, name)

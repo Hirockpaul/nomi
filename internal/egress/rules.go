@@ -3,12 +3,16 @@
 package egress
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
+	"time"
 )
 
 // BasePort is the first per-agent proxy port.
@@ -23,8 +27,13 @@ type AgentRules struct {
 	// this agent only on its own interface inside that subnet, so one agent
 	// cannot reach another agent's proxy port (or use its allowlist).
 	Subnet string `json:"subnet,omitempty"`
-	// Allow lists destination hosts: "example.com" or "*.example.com".
+	// Allow lists destination hosts: "example.com" (just that host) or
+	// "*.example.com" (that host and every subdomain).
 	Allow []string `json:"allow"`
+	// Open lets the agent reach any host (still only through this proxy, still
+	// never the private, loopback, link-local or metadata ranges). Set only by
+	// an explicit policy choice; every request stays in the audit log.
+	Open bool `json:"open,omitempty"`
 	// Ports lists allowed destination ports (default 80, 443).
 	Ports []int `json:"ports,omitempty"`
 	// Inject lists credential-injection rules. Values are templates such as
@@ -49,7 +58,14 @@ type Rules struct {
 type Store struct {
 	mu   sync.Mutex
 	path string
+	// AckPath is the file the proxy writes the hash of the rules it has applied
+	// to. When set, Set waits (briefly) until the new rules are live.
+	AckPath string
+	last    string // hash of the file as last saved
 }
+
+// applyWait bounds how long Set waits for the proxy to pick up new rules.
+const applyWait = 3 * time.Second
 
 // NewStore returns a Store for the rules file at path.
 func NewStore(path string) *Store { return &Store{path: path} }
@@ -81,7 +97,29 @@ func (s *Store) save(r Rules) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
+	sum := sha256.Sum256(b)
+	s.last = hex.EncodeToString(sum[:])
 	return os.Rename(tmp, s.path)
+}
+
+// waitApplied blocks until the proxy reports it applied the rules with this
+// hash. It returns quietly if there is no proxy to ask (no ack file yet) or it
+// does not answer in time: the rules are saved either way and the proxy picks
+// them up within a fraction of a second.
+func (s *Store) waitApplied(stamp string) {
+	if s.AckPath == "" || stamp == "" {
+		return
+	}
+	if _, err := os.Stat(s.AckPath); err != nil {
+		return // the proxy has never run
+	}
+	deadline := time.Now().Add(applyWait)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(s.AckPath); err == nil && strings.TrimSpace(string(b)) == stamp {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 // Ensure returns the agent's rules, allocating a proxy port on first use. With
@@ -131,21 +169,40 @@ func (s *Store) SetSubnet(agent, subnet string) error {
 
 // Set replaces an agent's allowlist, keeping its port.
 func (s *Store) Set(agent string, allow []string, ports []int, inject []InjectRule) error {
+	return s.SetRules(agent, AgentRules{Allow: allow, Ports: ports, Inject: inject})
+}
+
+// SetRules replaces an agent's allowlist, ports, injection rules and open flag,
+// keeping its proxy port and subnet.
+func (s *Store) SetRules(agent string, r AgentRules) error {
 	if _, err := s.Ensure(agent); err != nil {
 		return err
 	}
+	stamp, err := s.set(agent, r)
+	if err != nil {
+		return err
+	}
+	s.waitApplied(stamp) // return only once the new rules are live
+	return nil
+}
+
+func (s *Store) set(agent string, in AgentRules) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.load()
 	if err != nil {
-		return err
+		return "", err
 	}
 	a := r.Agents[agent]
-	a.Allow = append([]string{}, allow...)
-	a.Ports = append([]int(nil), ports...)
-	a.Inject = append([]InjectRule(nil), inject...)
+	a.Allow = append([]string{}, in.Allow...)
+	a.Ports = append([]int(nil), in.Ports...)
+	a.Inject = append([]InjectRule(nil), in.Inject...)
+	a.Open = in.Open
 	r.Agents[agent] = a
-	return s.save(r)
+	if err := s.save(r); err != nil {
+		return "", err
+	}
+	return s.last, nil
 }
 
 // Remove forgets an agent (its port is freed and the proxy stops listening).

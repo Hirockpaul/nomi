@@ -18,7 +18,12 @@ import (
 // Archive writes dir as a gzip-compressed tar to dest and returns its size.
 // Only regular files, directories and symlinks are stored; sockets, devices
 // and FIFOs are skipped. Ownership is not stored (restores run as the same user).
-func Archive(dir, dest string) (int64, error) {
+func Archive(dir, dest string) (int64, error) { return ArchiveFiltered(dir, dest, nil) }
+
+// ArchiveFiltered is Archive, leaving out every path (relative to dir, with
+// forward slashes) for which skip returns true. Skipping a directory skips
+// everything under it.
+func ArchiveFiltered(dir, dest string, skip func(rel string) bool) (int64, error) {
 	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return 0, err
@@ -34,6 +39,12 @@ func Archive(dir, dest string) (int64, error) {
 			return err
 		}
 		if rel == "." {
+			return nil
+		}
+		if skip != nil && skip(filepath.ToSlash(rel)) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
 			return nil
 		}
 		info, err := d.Info()

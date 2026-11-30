@@ -107,7 +107,7 @@ func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 
 // authorize runs the guard for an agent-capable operation. It writes the
 // response and returns false when the operation must not proceed.
-func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, arg string) bool {
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, arg string, show ...guard.Display) bool {
 	if s.deps.Guard == nil {
 		return true
 	}
@@ -123,7 +123,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, action, arg s
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "denied: this credential is for a different computer"})
 		return false
 	}
-	err := s.deps.Guard.Authorize(r.Context(), id.actor, name, action, arg)
+	var d guard.Display
+	if len(show) > 0 {
+		d = show[0]
+	}
+	err := s.deps.Guard.AuthorizeShown(r.Context(), id.actor, name, action, arg, d)
 	if err == nil {
 		return true
 	}

@@ -642,6 +642,7 @@ func (r *Runtime) EnsureEgress(_ context.Context, spec runtime.EgressSpec) error
 		}
 		p := egress.New(filepath.Join(spec.RulesDir, "rules.json"), events)
 		p.SecretsDir = spec.SecretsDir
+		p.AppliedPath = filepath.Join(spec.LogsDir, "rules.applied")
 		p.CADir = filepath.Join(spec.RulesDir, "ca")
 		r.proxy = p
 		go func() { _ = p.Run(r.ctx); events.Close() }()

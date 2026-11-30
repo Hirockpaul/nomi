@@ -1,0 +1,22 @@
+# Runs the Nomi daemon as YOUR user, started at login (or at boot with lingering),
+# restarted if it crashes. Installed by `scripts/install.sh --service`, which fills in
+# the real path of nomid below. It uses your own docker/kvm group membership, so it
+# adds no privileges: for the separate-OS-user setup see nomid.service.
+#
+#   systemctl --user status nomid        journalctl --user -u nomid -f
+#   loginctl enable-linger $USER         # keep it running after you log out / across reboots
+[Unit]
+Description=Nomi daemon (isolated persistent computers for AI agents)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=@NOMID@@DATA_ARGS@
+Restart=on-failure
+RestartSec=3
+# Give Docker and Firecracker time to stop computers cleanly.
+TimeoutStopSec=60
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

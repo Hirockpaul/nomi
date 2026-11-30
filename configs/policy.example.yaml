@@ -22,8 +22,17 @@ exec:
   deny: ["*sudo *"]
 
 network:
+  # Easiest: pick a preset instead of listing hosts (none, web-dev, open):
+  #   nomi network presets            nomi network set <agent> web-dev
+  #   nomi agent create <name> --network web-dev
+  # "open" lets the agent reach any website on ports 80/443 through the proxy;
+  # private, loopback, link-local and cloud-metadata addresses stay blocked and
+  # every request is audited. In a policy file it must be explicit:
+  # mode: open       # ("allow: [\"*\"]" is refused on purpose)
+  #
   # Hosts the agent may reach through the egress proxy. Empty = no network.
-  # "example.com" matches only that host; "*.example.com" matches its subdomains.
+  # "example.com" matches only that host; "*.example.com" matches example.com
+  # itself and every subdomain of it.
   allow: [github.com, "*.githubusercontent.com", "*.python.org", pypi.org, files.pythonhosted.org]
   # Destination ports (default 80 and 443).
   # ports: [443]

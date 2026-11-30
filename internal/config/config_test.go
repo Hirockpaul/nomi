@@ -71,3 +71,28 @@ func TestInitIdempotentAndPrivate(t *testing.T) {
 		t.Fatalf("dir mode %v", fi.Mode().Perm())
 	}
 }
+
+func TestDefaultNetworkAndCheckpointBrowserValidation(t *testing.T) {
+	c := Default(t.TempDir())
+	if c.DefaultNetwork != "none" || c.CheckpointBrowser != "no_logins" {
+		t.Fatalf("safe defaults expected: %+v", c)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"web-dev", "open", "none"} {
+		c.DefaultNetwork = v
+		if err := c.Validate(); err != nil {
+			t.Errorf("default_network %q: %v", v, err)
+		}
+	}
+	c.DefaultNetwork = "wide-open"
+	if err := c.Validate(); err == nil {
+		t.Error("unknown default_network must be refused")
+	}
+	c = Default(t.TempDir())
+	c.CheckpointBrowser = "everything"
+	if err := c.Validate(); err == nil {
+		t.Error("unknown checkpoint_browser must be refused")
+	}
+}

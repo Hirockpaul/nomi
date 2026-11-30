@@ -161,7 +161,9 @@ func (d *Docker) EnsureEgress(ctx context.Context, spec runtime.EgressSpec) erro
 			"--user", fmt.Sprintf("%d:%d", d.uid, d.gid),
 			"-v", spec.RulesDir + ":/etc/nomi-egress:ro",
 			"-v", spec.LogsDir + ":/var/log/nomi-egress",
-			"-v", spec.SecretsDir + ":/etc/nomi-secrets:ro",
+			// --mount (unlike -v) refuses to create a missing host path, so a
+			// wiped stage can never be recreated as root-owned by Docker.
+			"--mount", "type=bind,source=" + spec.SecretsDir + ",target=/etc/nomi-secrets,readonly",
 			"-e", "NOMI_EGRESS_SECRETS=/etc/nomi-secrets",
 			"--entrypoint", "/usr/local/bin/nomi-egress",
 			spec.Image}

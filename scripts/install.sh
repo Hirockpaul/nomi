@@ -10,14 +10,20 @@
 #   scripts/install.sh --smoke      install, then create/run/delete a throwaway computer
 #   scripts/install.sh --release    no Go needed: download prebuilt binaries and the guest
 #                                   image of the latest GitHub release (or --release v0.1.0)
+#   scripts/install.sh --runtime firecracker   microVM computers (needs KVM access)
+#   scripts/install.sh --service    also run nomid as a systemd user service (survives reboots)
+#
+# Runtime: on a FRESH install the default is "auto": Firecracker when /dev/kvm is usable
+# (x86_64), otherwise Docker. An existing install keeps its runtime unless you pass --runtime.
 #
 # Options: --prefix DIR (default ~/.local/bin)  --no-start  --data-dir DIR
+#          --runtime auto|docker|firecracker  --service  --require-signature
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 PREFIX="$HOME/.local/bin"
-CHECK=0; SMOKE=0; START=1; DATA_DIR=""; MODE=source; REL=""
+CHECK=0; SMOKE=0; START=1; DATA_DIR=""; MODE=source; REL=""; RUNTIME=auto; SERVICE=0; REQ_SIG=0
 REPO="Hirockpaul/nomi"
 IMAGE_REPO="ghcr.io/hirockpaul/nomi-guest"
 while [ $# -gt 0 ]; do
@@ -25,14 +31,19 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1 ;;
     --smoke) SMOKE=1 ;;
     --no-start) START=0 ;;
+    --service) SERVICE=1 ;;
+    --require-signature) REQ_SIG=1 ;;
+    --runtime) RUNTIME="${2:?--runtime needs auto, docker or firecracker}"; shift ;;
     --release) MODE=release; if [ -n "${2:-}" ] && [ "${2#-}" = "$2" ]; then REL="$2"; shift; fi ;;
     --prefix) PREFIX="${2:?--prefix needs a directory}"; shift ;;
     --data-dir) DATA_DIR="${2:?--data-dir needs a directory}"; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
 done
+
+case "$RUNTIME" in auto|docker|firecracker) ;; *) echo "--runtime must be auto, docker or firecracker" >&2; exit 2 ;; esac
 
 if [ -t 1 ]; then G=$'\033[32m'; R=$'\033[31m'; Y=$'\033[33m'; B=$'\033[1m'; N=$'\033[0m'; else G=; R=; Y=; B=; N=; fi
 FAILS=0
@@ -65,7 +76,20 @@ if [ "$MODE" = release ]; then
   if command -v curl >/dev/null 2>&1; then FETCH=curl; elif command -v wget >/dev/null 2>&1; then FETCH=wget; else FETCH=""; bad "need curl or wget to download the release"; fi
   command -v tar >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 && ok "release mode: $FETCH, tar, sha256sum (no Go needed)" || bad "need tar and sha256sum"
 elif command -v go >/dev/null 2>&1; then
-  ok "go $(go version | awk '{print $3}') (go.mod wants $(awk '/^go /{print $2}' go.mod); newer toolchains are fetched automatically)"
+  GO_NEED=$(awk '/^go /{print $2}' go.mod)
+  GO_HAVE=$(go env GOVERSION | sed -E 's/^go([0-9]+(\.[0-9]+)*).*/\1/')
+  GO_TC=$(go env GOTOOLCHAIN)
+  ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+  if ! ver_lt "$GO_HAVE" "$GO_NEED"; then
+    ok "go $GO_HAVE (go.mod wants $GO_NEED)"
+  elif ver_lt "$GO_HAVE" "1.21"; then
+    bad "Go $GO_HAVE is too old to fetch the toolchain Nomi needs ($GO_NEED). Install a current Go from https://go.dev/dl/, or run this again with --release (no Go needed)."
+  elif [ "$GO_TC" = "local" ] || [ "${GO_TC#local}" != "$GO_TC" ]; then
+    # Some distributions (for example Fedora) ship Go with GOTOOLCHAIN=local, which forbids downloading a newer toolchain.
+    bad "Go $GO_HAVE is older than the $GO_NEED that go.mod needs, and your Go is set to GOTOOLCHAIN=$GO_TC, which forbids fetching a newer toolchain. Do one of: (1) install Go $GO_NEED or newer from https://go.dev/dl/, (2) run with GOTOOLCHAIN=auto in front of this script (it then downloads Go $GO_NEED), or (3) use --release (no Go needed)."
+  else
+    ok "go $GO_HAVE (go.mod wants $GO_NEED; GOTOOLCHAIN=$GO_TC will download it during the build, which needs network access)"
+  fi
 else
   bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), or run this again with --release to use prebuilt binaries instead."
 fi
@@ -75,6 +99,16 @@ if [ -n "${FREE_KB:-}" ] && [ "$FREE_KB" -ge 4194304 ]; then ok "disk: $((FREE_K
 else warn "less than 4 GiB free in your home directory; builds and the guest image need space"; fi
 
 if command -v git >/dev/null 2>&1; then ok "git"; else warn "git not found (only needed to update Nomi later)"; fi
+
+kvm_usable() { [ -r /dev/kvm ] && [ -w /dev/kvm ] && [ "$(uname -m)" = "x86_64" ]; }
+if kvm_usable; then ok "KVM is usable: Firecracker microVMs are available (the default on a fresh install)"
+elif [ -e /dev/kvm ]; then warn "/dev/kvm exists but you cannot use it. For Firecracker run: sudo usermod -aG kvm \$USER, then log out and in"
+else warn "no /dev/kvm: Docker mode will be used (Firecracker needs KVM; it is not available in many VMs and containers)"; fi
+if [ "$RUNTIME" = firecracker ] && ! kvm_usable; then bad "--runtime firecracker needs a usable /dev/kvm on x86_64"; fi
+if [ "$SERVICE" = 1 ]; then
+  if [ -d /run/systemd/system ] && systemctl --user show-environment >/dev/null 2>&1; then ok "systemd user services are available"
+  else bad "--service needs systemd user services (not available here; on WSL2 enable systemd in /etc/wsl.conf)"; fi
+fi
 
 if [ "$CHECK" = 1 ]; then
   echo
@@ -105,6 +139,18 @@ if [ "$MODE" = release ]; then
   BASE="${NOMI_RELEASE_URL_BASE:-https://github.com/$REPO/releases/download/$REL}"   # override only for testing
   get "$BASE/$TAR" "$WORK/$TAR" || die "download failed: $BASE/$TAR"
   get "$BASE/SHA256SUMS" "$WORK/SHA256SUMS" || die "download failed: $BASE/SHA256SUMS"
+  # SHA256SUMS is signed in CI (sigstore keyless, bound to this repository's release workflow).
+  if command -v cosign >/dev/null 2>&1; then
+    if get "$BASE/SHA256SUMS.bundle" "$WORK/SHA256SUMS.bundle" 2>/dev/null; then
+      cosign verify-blob --bundle "$WORK/SHA256SUMS.bundle" \
+        --certificate-identity-regexp "^https://github.com/$REPO/\\.github/workflows/release\\.yml@refs/tags/v" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com "$WORK/SHA256SUMS" >/dev/null 2>&1 \
+        && ok "SHA256SUMS signature verified (sigstore, signed by this repository's release workflow)" \
+        || die "the SHA256SUMS signature did NOT verify. Not installing."
+    elif [ "$REQ_SIG" = 1 ]; then die "this release has no SHA256SUMS.bundle signature and --require-signature was given"
+    else warn "this release has no signature file; only the checksum is checked"; fi
+  elif [ "$REQ_SIG" = 1 ]; then die "--require-signature needs cosign (https://docs.sigstore.dev/cosign/installation/)"
+  else warn "cosign is not installed, so the SHA256SUMS signature was not checked (install cosign and use --require-signature to enforce it)"; fi
   WANT=$(awk -v f="$TAR" '$2==f || $2=="*"f {print $1}' "$WORK/SHA256SUMS")
   HAVE=$(sha256sum "$WORK/$TAR" | awk '{print $1}')
   [ -n "$WANT" ] && [ "$WANT" = "$HAVE" ] || die "checksum mismatch for $TAR (wanted '$WANT', got '$HAVE'). Not installing."
@@ -148,12 +194,56 @@ case ":$PATH:" in
   *) warn "$PREFIX is not on your PATH. Add this line to ~/.bashrc or ~/.zshrc, then open a new shell:  export PATH=\"$PREFIX:\$PATH\"" ;;
 esac
 
+# ----------------------------------------------------------------------- runtime
+step "Runtime"
+DATA="${DATA_DIR:-$HOME/.nomi}"; CFG="$DATA/config.yaml"
+cfg_runtime() { awk '/^runtime:/{print $2}' "$CFG" 2>/dev/null; }
+RT_CHANGED=0
+if [ ! -f "$CFG" ]; then
+  INIT_OUT=$("$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} init 2>&1) || die "could not create $CFG: $INIT_OUT"
+  FRESH=1; CUR=docker
+else
+  FRESH=0; CUR=$(cfg_runtime); CUR=${CUR:-docker}
+fi
+TARGET=$RUNTIME
+if [ "$RUNTIME" = auto ]; then
+  if [ "$FRESH" = 1 ] && kvm_usable; then TARGET=firecracker; else TARGET=$CUR; fi
+fi
+if [ "$TARGET" = "$CUR" ] && [ "$FRESH" = 0 ]; then
+  ok "keeping the existing runtime: $CUR"
+elif [ "$TARGET" = firecracker ]; then
+  if [ "$FRESH" = 0 ] && [ -n "$(ls -A "$DATA/agents" 2>/dev/null)" ]; then
+    warn "you already have computers under $DATA/agents. They run on $CUR and are not migrated, so the runtime is left as $CUR. To use Firecracker, create new computers on a fresh data dir (--data-dir)."
+  elif ! kvm_usable; then
+    warn "Firecracker needs a usable /dev/kvm on x86_64; staying on Docker"
+  else
+    echo "       installing the Firecracker VMM and guest kernel (pinned and checksum-verified) ..."
+    NOMI_DIR="$DATA" "$ROOT/scripts/install-firecracker.sh" 2>&1 | sed 's/^/       /' || die "install-firecracker.sh failed (output above)"
+    if grep -q '^runtime:' "$CFG"; then sed -i 's/^runtime:.*/runtime: firecracker/' "$CFG"; else echo "runtime: firecracker" >> "$CFG"; fi
+    RT_CHANGED=1
+    ok "runtime set to firecracker in $CFG (Docker is still used to build the microVM root filesystem from the guest image)"
+  fi
+elif [ "$TARGET" = docker ]; then
+  if [ "$FRESH" = 0 ] && [ -n "$(ls -A "$DATA/agents" 2>/dev/null)" ]; then
+    warn "you already have computers under $DATA/agents. They run on $CUR and are not migrated, so the runtime is left as $CUR."
+  else
+    if grep -q '^runtime:' "$CFG"; then sed -i 's/^runtime:.*/runtime: docker/' "$CFG"; fi
+    RT_CHANGED=1
+    ok "runtime: docker"
+  fi
+else
+  ok "runtime: $TARGET"
+fi
+
 # ------------------------------------------------------------------ the daemon
 step "Daemon"
 if [ "$START" = 0 ]; then
   warn "skipped (--no-start). Start it with: nomid &"
+elif [ "$SERVICE" = 1 ]; then
+  ok "the daemon is handled by the systemd user service below"
 elif "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1; then
   ok "nomid is already running. It keeps running the old build until you restart it (stop it, then start nomid again). Running computers are not touched by this script."
+  [ "$RT_CHANGED" = 1 ] && warn "the runtime setting changed: restart nomid to use it"
 else
   LOG="${DATA_DIR:-$HOME/.nomi}/nomid.log"
   mkdir -p "$(dirname "$LOG")"
@@ -161,6 +251,28 @@ else
   for _ in $(seq 1 20); do "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1 && break; sleep 0.5; done
   if "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1; then ok "nomid started (log: $LOG)"
   else tail -15 "$LOG" 2>/dev/null; die "nomid did not come up; see $LOG"; fi
+fi
+
+# ---------------------------------------------------------------------- service
+if [ "$SERVICE" = 1 ]; then
+  step "systemd user service"
+  UNIT_DIR="$HOME/.config/systemd/user"; mkdir -p "$UNIT_DIR"
+  DATA_ARGS=""; [ -n "$DATA_DIR" ] && DATA_ARGS=" --data-dir $DATA_DIR"
+  sed -e "s#@NOMID@#$NOMID#" -e "s#@DATA_ARGS@#$DATA_ARGS#" "$ROOT/deployments/systemd/nomid.user.service" > "$UNIT_DIR/nomid.service" \
+    || die "could not write $UNIT_DIR/nomid.service"
+  systemctl --user daemon-reload
+  systemctl --user enable nomid >/dev/null 2>&1 && ok "enabled nomid.service (starts at login)"
+  if systemctl --user is-active --quiet nomid; then
+    ok "nomid is already running under systemd"
+    [ "$RT_CHANGED" = 1 ] && warn "the runtime setting changed: restart it with: systemctl --user restart nomid"
+  elif "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} status >/dev/null 2>&1; then
+    warn "a nomid you started by hand is running. Stop it, then run: systemctl --user start nomid   (the service is enabled but not started, so it does not fight over the socket)"
+  elif [ "$START" = 1 ]; then
+    systemctl --user start nomid && ok "started nomid under systemd (logs: journalctl --user -u nomid)" || warn "could not start the service: journalctl --user -u nomid"
+  fi
+  if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != "yes" ]; then
+    warn "to keep nomid running after you log out and across reboots, run once: loginctl enable-linger $USER"
+  fi
 fi
 
 # ----------------------------------------------------------------------- verify

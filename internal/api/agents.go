@@ -13,6 +13,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/agent"
 	"github.com/Hirockpaul/nomi/internal/approval"
 	"github.com/Hirockpaul/nomi/internal/audit"
+	"github.com/Hirockpaul/nomi/internal/guard"
 	"github.com/Hirockpaul/nomi/internal/guest"
 	"github.com/Hirockpaul/nomi/internal/policy"
 	"github.com/Hirockpaul/nomi/internal/runtime"
@@ -36,6 +37,14 @@ type RollbackRequest struct {
 // CreateAgentRequest is the body of POST /api/v1/agents.
 type CreateAgentRequest struct {
 	Name string `json:"name"`
+	// Network is a network preset ("none", "web-dev", "open"); empty means the
+	// daemon's default_network.
+	Network string `json:"network,omitempty"`
+}
+
+// NetworkRequest is the body of PUT /api/v1/agents/{name}/network.
+type NetworkRequest struct {
+	Preset string `json:"preset"`
 }
 
 // workspaceRoot is where the guest resolves relative file paths.
@@ -86,7 +95,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 			arg = r.Selector
 		}
 		return "browser_" + r.Action, arg
-	}))
+	}, browserDisplay))
 	mux.HandleFunc("GET /api/v1/agents/{name}/checkpoints", s.listCheckpoints)
 	mux.HandleFunc("POST /api/v1/agents/{name}/checkpoints", s.createCheckpoint)
 	mux.HandleFunc("POST /api/v1/agents/{name}/rollback", s.rollback)
@@ -94,6 +103,7 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/agents/{name}/policy", s.admin(s.getPolicy))
 	mux.HandleFunc("PUT /api/v1/agents/{name}/policy", s.admin(s.setPolicy))
+	mux.HandleFunc("PUT /api/v1/agents/{name}/network", s.admin(s.setNetwork))
 	mux.HandleFunc("GET /api/v1/approvals", s.admin(s.listApprovals))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/approve", s.admin(s.decideApproval(true)))
 	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
@@ -113,14 +123,18 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 
 // guestOp adapts a typed manager method into an authorized HTTP handler.
 // meta names the policy action and its main argument for a given request.
-func guestOp[Req, Resp any](s *Server, f func(context.Context, string, Req) (Resp, error), meta func(Req) (string, string)) http.HandlerFunc {
+func guestOp[Req, Resp any](s *Server, f func(context.Context, string, Req) (Resp, error), meta func(Req) (string, string), show ...func(Req) guard.Display) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req Req
 		if !decode(w, r, &req) {
 			return
 		}
 		action, arg := meta(req)
-		if !s.authorize(w, r, action, arg) {
+		var d guard.Display
+		if len(show) > 0 {
+			d = show[0](req)
+		}
+		if !s.authorize(w, r, action, arg, d) {
 			return
 		}
 		resp, err := f(r.Context(), r.PathValue("name"), req)
@@ -133,7 +147,11 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	a, err := s.agents.Create(r.Context(), req.Name)
+	a, err := s.agents.CreateWithNetwork(r.Context(), req.Name, req.Network)
+	if err == nil && req.Network == "open" && s.deps.Audit != nil {
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: req.Name, Action: "network_mode", Result: "allowed",
+			Detail: "created with open internet access (private and metadata ranges stay blocked)"})
+	}
 	respond(w, http.StatusCreated, a, err)
 }
 
@@ -297,6 +315,25 @@ func (s *Server) setPolicy(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
 }
 
+// setNetwork switches a computer to a network preset. Choosing "open" is its own
+// audit event so it is easy to find later.
+func (s *Server) setNetwork(w http.ResponseWriter, r *http.Request) {
+	var req NetworkRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	name := r.PathValue("name")
+	_, err := s.agents.SetNetworkPreset(r.Context(), name, req.Preset)
+	if err == nil && s.deps.Audit != nil {
+		action, detail := "network_preset", "network preset set to "+req.Preset
+		if req.Preset == "open" {
+			action, detail = "network_mode", "open internet access enabled (private and metadata ranges stay blocked)"
+		}
+		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Agent: name, Action: action, Result: "allowed", Detail: detail})
+	}
+	respond(w, http.StatusOK, map[string]bool{"ok": true}, err)
+}
+
 func (s *Server) listApprovals(w http.ResponseWriter, _ *http.Request) {
 	if s.deps.Approvals == nil {
 		writeJSON(w, http.StatusOK, []approval.Pending{})
@@ -413,4 +450,25 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		_, err = s.deps.Audit.Append(audit.Event{Actor: "admin", Action: "secret_delete", Result: "allowed", Detail: name})
 	}
 	respond(w, http.StatusOK, map[string]bool{"deleted": true}, err)
+}
+
+// browserDisplay says what a person approving a browser action must see. Typing is
+// policy-matched on the selector, but the approval shows the text, and the audit
+// log records only how much was typed (typed text can be a password).
+func browserDisplay(r guest.BrowserRequest) guard.Display {
+	switch r.Action {
+	case "type":
+		text := []rune(r.Text)
+		shown := string(text)
+		if len(text) > 300 {
+			shown = string(text[:300]) + fmt.Sprintf("… (%d more characters)", len(text)-300)
+		}
+		return guard.Display{
+			Approval: fmt.Sprintf("type into %s: %q", r.Selector, shown),
+			Audit:    fmt.Sprintf("%s | %d characters typed (text not recorded)", r.Selector, len(text)),
+		}
+	case "click":
+		return guard.Display{Approval: "click " + r.Selector}
+	}
+	return guard.Display{}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/approval"
 	"github.com/Hirockpaul/nomi/internal/client"
 	"github.com/Hirockpaul/nomi/internal/config"
+	"github.com/Hirockpaul/nomi/internal/policy"
 )
 
 func daemonErr(err error) error {
@@ -123,6 +124,39 @@ func newOpsCmds(load func() (config.Config, error)) []*cobra.Command {
 	auditCmd.Flags().IntVarP(&tail, "tail", "n", 50, "show the last N events (0 = all)")
 	auditCmd.Flags().BoolVar(&verify, "verify", false, "verify the hash chain instead of listing")
 
+	networkCmd := &cobra.Command{Use: "network", Short: "Network access presets for agent computers"}
+	networkCmd.AddCommand(&cobra.Command{
+		Use: "presets", Short: "List the built-in network presets", Args: cobra.NoArgs,
+		Run: func(cmd *cobra.Command, _ []string) {
+			for _, p := range policy.Presets() {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\n    %s\n", p.Name, p.Description)
+				if len(p.Allow) > 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "    hosts: %s\n", strings.Join(p.Allow, ", "))
+				}
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "\nSet one with: nomi network set <agent> <preset>   (new computers: nomi agent create <name> --network <preset>, or default_network in config.yaml)")
+		},
+	})
+	networkCmd.AddCommand(&cobra.Command{
+		Use: "set <agent> <preset>", Short: "Switch an agent to a network preset (applies immediately; its other policy settings are kept)", Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !policy.ValidPreset(args[1]) {
+				return fmt.Errorf("unknown preset %q (choose from: %s)", args[1], strings.Join(policy.PresetNames(), ", "))
+			}
+			c, err := api()
+			if err != nil {
+				return err
+			}
+			if err := c.SetNetworkPreset(cmd.Context(), args[0], args[1]); err != nil {
+				return daemonErr(err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: network preset %s applied\n", args[0], args[1])
+			if args[1] == "open" {
+				fmt.Fprintln(cmd.OutOrStdout(), "OPEN INTERNET: any website on ports 80/443 through the egress proxy. Private, loopback, link-local and cloud-metadata addresses stay blocked, and every request is in the audit log (nomi audit --agent "+args[0]+").")
+			}
+			return nil
+		},
+	})
 	policyCmd := &cobra.Command{Use: "policy", Short: "Show or set an agent's policy"}
 	policyCmd.AddCommand(&cobra.Command{
 		Use: "show <agent>", Short: "Print the agent's effective policy (YAML)", Args: cobra.ExactArgs(1),
@@ -164,6 +198,11 @@ func newOpsCmds(load func() (config.Config, error)) []*cobra.Command {
 				return daemonErr(err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "policy applied to %s\n", args[0])
+			if p, perr := policy.Parse(b); perr == nil {
+				for _, w := range p.Warnings() {
+					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
+				}
+			}
 			return nil
 		},
 	}
@@ -235,7 +274,7 @@ The agent never sees the value: the egress proxy adds it to requests.`,
 	secretDelete.Flags().BoolVar(&force, "force", false, "delete even if a policy still uses it")
 	secretCmd.AddCommand(secretSet, secretList, secretDelete)
 
-	return []*cobra.Command{secretCmd, approvals, decide("approve", "Approve a pending request", true), decide("deny", "Deny a pending request", false), auditCmd, policyCmd}
+	return []*cobra.Command{secretCmd, approvals, decide("approve", "Approve a pending request", true), decide("deny", "Deny a pending request", false), auditCmd, policyCmd, networkCmd}
 }
 
 // watchApprovals polls for pending approvals and asks the human about each.

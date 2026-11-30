@@ -27,6 +27,7 @@ func main() {
 	fmt.Fprintln(os.Stderr, "nomi-egress: started, rules:", rules)
 	p := egress.New(rules, f)
 	p.SecretsDir = env("NOMI_EGRESS_SECRETS", "/etc/nomi-secrets")
+	p.AppliedPath = env("NOMI_EGRESS_APPLIED", "/var/log/nomi-egress/rules.applied")
 	_ = p.Run(ctx)
 }
 

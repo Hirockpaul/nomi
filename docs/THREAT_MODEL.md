@@ -219,6 +219,72 @@ N plus anything younger than D days; external destinations are plain directories
 (use a mounted share, or sync the encrypted files with a tool of your choice;
 they are safe to store anywhere without the key).
 
+## Browser reach, approvals and checkpoints (v0.1.0 field report)
+
+Reported by Tabarakul Islam Hazarika after installing v0.1.0.
+
+**The browser is reachable from `exec`.** Chromium runs as the same user as the
+agent's shell, so a shell can reach its DevTools port (`127.0.0.1:9222`), read the
+profile files and send input to the display. The `browser_*` rules and approvals
+therefore only govern the *structured* browser tools; they do not hold while `exec`
+is open. This is a boundary Nomi does **not** enforce today, in Docker or
+Firecracker mode. What exists: `nomi policy set` now warns when `exec` is allowed
+without an `exec.allow` list next to `browser_*` limits. To enforce browser limits,
+restrict `exec` or leave it out of `actions`. A real boundary needs Chromium under a
+separate user plus a non-network debugging channel (planned, not done; in Docker mode
+the whole container is one unprivileged user, so it needs the Firecracker runtime).
+
+**Approvals now show what will be typed.** A `browser_type` approval used to show only
+the CSS selector. It now shows the selector and the text (truncated at 300
+characters). The audit log records only how many characters were typed, never the
+text, because typed text can be a password. A person approving sees credentials the
+agent chose to type; Nomi's credential injection (which the agent never sees) is the
+way to avoid that.
+
+**Checkpoints no longer copy logged-in browser sessions by default.** Config
+`checkpoint_browser`: `no_logins` (default) leaves cookies, saved logins, form data
+and site storage out of `browser.tar.gz`; `full` keeps everything (the old behaviour);
+`none` archives no browser profile and a rollback leaves the live profile alone.
+Rolling back with `no_logins` restores preferences but logs you out of websites.
+Checkpoints made before this setting have no mode and still restore the full profile.
+Limits: this applies to Docker mode. The Firecracker runtime keeps the profile on the
+computer's own disk, which a checkpoint snapshots whole. The live profile
+(`~/.nomi/agents/<name>/browser`) is still plaintext on the host, and Nomi backups
+include it (they are encrypted to the backup key).
+
+## Network presets and open-internet mode
+
+Every computer starts with no network (default-deny). Easier ways to open it up,
+all still through the egress proxy:
+
+- `nomi network presets` lists them: `none`, `web-dev` (GitHub, PyPI, npm, Go,
+  crates.io, Debian mirrors) and `open`.
+- `nomi agent create <name> --network web-dev`, or `default_network` in
+  `config.yaml` for computers created without a flag (an existing policy file is
+  never overwritten by the default).
+- `nomi network set <agent> <preset>` switches a running computer, keeping the rest
+  of its policy.
+- In a policy file: `network.mode: open`. A bare `"*"` in `network.allow` is refused
+  on purpose; open must be a visible, deliberate choice.
+
+`open` means any website on the allowed ports (default 80 and 443). It does **not**
+weaken: the private, loopback, link-local and cloud-metadata block (checked after DNS,
+so a name that resolves into a private range is refused), the port limit, per-computer
+proxy ports, or credential injection (its hosts must still be listed). Every request
+is still an audit event, and choosing `open` writes its own `network_mode` audit event.
+What it does mean: an agent with open internet can send data to any host, which is
+what a prompt-injected agent would do; use it only for agents you trust with that.
+
+`*.example.com` now matches `example.com` itself as well as every subdomain
+(`a.example.com`, `a.b.example.com`); `example.com` matches only itself. Look-alikes
+(`evilexample.com`) never match.
+
+`nomi policy set` and the proxy: the proxy now rechecks its rules every 250 ms and
+confirms to the daemon which rules it applied, and the daemon waits (up to 3 s) for
+that confirmation, so a request made right after `policy set` already sees the new
+rules. Computers whose proxy container predates this build keep the old behaviour
+(no confirmation, up to about a second) until the proxy container is recreated.
+
 ## Known limits (read these)
 
 - **Legacy mode has no authentication of the actor.** Until an administrator

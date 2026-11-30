@@ -44,10 +44,28 @@ func (g *Guard) record(e audit.Event) error {
 	return nil
 }
 
+// Display says what a human and the audit log see for an operation when that
+// differs from the argument the policy is matched against. For example, typing
+// into a page is matched on its selector, but the person approving it must see
+// the text, and the audit log must not store it.
+type Display struct {
+	Approval string // shown to the person asked to approve (empty: the redacted arg)
+	Audit    string // written to the audit log (empty: the arg)
+}
+
 // Authorize checks and audits one operation. It fails closed: if the policy
 // cannot be loaded or the audit log cannot be written, the operation is refused.
 func (g *Guard) Authorize(ctx context.Context, actor Actor, agent, action, arg string) error {
-	ev := audit.Event{Actor: string(actor), Agent: agent, Action: action, Detail: arg}
+	return g.AuthorizeShown(ctx, actor, agent, action, arg, Display{})
+}
+
+// AuthorizeShown is Authorize with separate text for the approval prompt and the audit log.
+func (g *Guard) AuthorizeShown(ctx context.Context, actor Actor, agent, action, arg string, show Display) error {
+	auditArg := arg
+	if show.Audit != "" {
+		auditArg = show.Audit
+	}
+	ev := audit.Event{Actor: string(actor), Agent: agent, Action: action, Detail: auditArg}
 	if actor != Agent {
 		// A human watching (the dashboard polls these every couple of seconds)
 		// is not an event worth recording; everything else the admin does is.
@@ -70,7 +88,7 @@ func (g *Guard) Authorize(ctx context.Context, actor Actor, agent, action, arg s
 		return g.record(ev)
 	case policy.Deny:
 		ev.Result = "denied"
-		ev.Detail = arg + " | " + d.Reason
+		ev.Detail = auditArg + " | " + d.Reason
 		if err := g.record(ev); err != nil {
 			return err
 		}
@@ -78,7 +96,11 @@ func (g *Guard) Authorize(ctx context.Context, actor Actor, agent, action, arg s
 	}
 
 	// Approval required.
-	id, wait := g.Approvals.Open(agent, action, audit.Redact(arg), d.Reason, g.ApprovalTimeout)
+	summary := audit.Redact(arg)
+	if show.Approval != "" {
+		summary = show.Approval // the human decides on what will really happen: not redacted, but truncated by the caller
+	}
+	id, wait := g.Approvals.Open(agent, action, summary, d.Reason, g.ApprovalTimeout)
 	ev.Result, ev.Approval = "approval_requested", id
 	if err := g.record(ev); err != nil {
 		g.Approvals.Decide(id, false)

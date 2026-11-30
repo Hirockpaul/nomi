@@ -41,7 +41,8 @@ jobs:
           mkdir -p dist/pkg
           go build -trimpath -ldflags "-s -w -X github.com/Hirockpaul/nomi/internal/version.Version=${VER}" -o dist/pkg/ ./cmd/nomi ./cmd/nomid
           cp README.md dist/pkg/
-          tar -czf "dist/nomi_${VER}_linux_${{ matrix.arch }}.tar.gz" -C dist/pkg nomi nomid README.md
+          cp -r scripts deployments configs dist/pkg/   # the installer, systemd units and example policy travel with the binaries
+          tar -czf "dist/nomi_${VER}_linux_${{ matrix.arch }}.tar.gz" -C dist/pkg nomi nomid README.md scripts deployments configs
       - uses: actions/upload-artifact@v4
         with:
           name: nomi-${{ matrix.arch }}
@@ -84,7 +85,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write   # keyless signing of SHA256SUMS (sigstore); no signing key is stored anywhere
     steps:
+      - uses: sigstore/cosign-installer@v3
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -92,9 +95,12 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+      - name: Sign the checksums (sigstore keyless, bound to this workflow)
+        working-directory: dist
+        run: cosign sign-blob --yes --bundle SHA256SUMS.bundle SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.bundle \
             --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

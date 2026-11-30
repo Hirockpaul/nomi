@@ -65,7 +65,12 @@ func IsBlocked(a netip.Addr) bool {
 // Proxy is a forward proxy with a per-agent destination allowlist.
 type Proxy struct {
 	RulesPath string
-	Events    io.Writer
+	// AppliedPath, when set, receives the hash of the rules file each time new
+	// rules take effect, so the daemon can wait until a policy change is live.
+	AppliedPath string
+	ackMu       sync.Mutex // guards acked and serializes writes of AppliedPath
+	acked       string
+	Events      io.Writer
 	// Block decides which resolved addresses are refused. Defaults to IsBlocked.
 	Block func(netip.Addr) bool
 	// SecretsDir holds the secret files referenced by injection rules.
@@ -114,9 +119,12 @@ func New(rulesPath string, events io.Writer) *Proxy {
 	return p
 }
 
-// Run reloads rules and reconciles listeners every second until ctx ends.
+// ReloadInterval is how often Run rechecks the rules file.
+const ReloadInterval = 250 * time.Millisecond
+
+// Run reloads rules and reconciles listeners until ctx ends.
 func (p *Proxy) Run(ctx context.Context) error {
-	t := time.NewTicker(time.Second)
+	t := time.NewTicker(ReloadInterval)
 	defer t.Stop()
 	for {
 		if err := p.Reload(); err != nil {
@@ -157,7 +165,24 @@ func (p *Proxy) Reload() error {
 		p.mu.Unlock()
 	}
 	p.reconcile()
+	p.acknowledge(stamp)
 	return nil
+}
+
+// acknowledge records that the rules with this hash are live.
+func (p *Proxy) acknowledge(stamp string) {
+	p.ackMu.Lock()
+	defer p.ackMu.Unlock()
+	if p.AppliedPath == "" || p.acked == stamp {
+		return
+	}
+	tmp := p.AppliedPath + ".tmp"
+	if err := os.WriteFile(tmp, []byte(stamp), 0o644); err != nil {
+		return
+	}
+	if err := os.Rename(tmp, p.AppliedPath); err == nil {
+		p.acked = stamp
+	}
 }
 
 // localIPIn returns this machine's address inside the CIDR, if any.
@@ -293,14 +318,17 @@ func (p *Proxy) agentRules(agent string) (AgentRules, bool) {
 	return a, ok
 }
 
-// HostAllowed reports whether host matches an allow entry. "*.x.com" matches
-// subdomains of x.com but not x.com itself.
+// HostAllowed reports whether host matches an allow entry. "*.x.com" matches x.com
+// itself and every subdomain of it (a.x.com, a.b.x.com); "x.com" matches only x.com.
 func HostAllowed(allow []string, host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" {
+		return false
+	}
 	for _, pat := range allow {
 		pat = strings.ToLower(pat)
 		if strings.HasPrefix(pat, "*.") {
-			if strings.HasSuffix(host, pat[1:]) && len(host) > len(pat)-1 {
+			if host == pat[2:] || strings.HasSuffix(host, pat[1:]) {
 				return true
 			}
 		} else if pat == host {
@@ -327,6 +355,9 @@ func (p *Proxy) decide(agent, host string, port int) (bool, string) {
 	}
 	if !okPort {
 		return false, fmt.Sprintf("port %d is not allowed", port)
+	}
+	if a.Open {
+		return true, "" // open-internet mode: any host; private and metadata ranges are still refused after DNS
 	}
 	if !HostAllowed(a.Allow, host) {
 		return false, "host is not in the agent's network allowlist"
