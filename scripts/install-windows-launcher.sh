@@ -25,14 +25,19 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 
 mkdir -p "$DEST_WSL"
-cp deployments/windows/nomi.ico deployments/windows/nomi-launcher.ps1 "$DEST_WSL/"
+# Windows caches icons by path, so the icon file is named after its content: a new
+# logo then shows up without clearing the cache.
+ICON="nomi-$(sha256sum deployments/windows/nomi.ico | cut -c1-8).ico"
+rm -f "$DEST_WSL"/nomi*.ico
+cp deployments/windows/nomi.ico "$DEST_WSL/$ICON"
+cp deployments/windows/nomi-launcher.ps1 "$DEST_WSL/"
 DISTRO="${WSL_DISTRO_NAME:-}"
 mk() { # path of the .lnk to create
   ps <<PS
 \$s = (New-Object -ComObject WScript.Shell).CreateShortcut('$1')
 \$s.TargetPath = "\$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 \$s.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$DEST\\nomi-launcher.ps1" -Distro "$DISTRO"'
-\$s.IconLocation = '$DEST\\nomi.ico'
+\$s.IconLocation = '$DEST\\$ICON'
 \$s.WindowStyle = 7
 \$s.Description = 'Open the Nomi dashboard (starts nomid if needed)'
 \$s.Save()
