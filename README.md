@@ -81,4 +81,4 @@ running as your user is an administrator.
 
 ## Licence
 
-Not chosen yet.
+MIT. See [LICENSE](LICENSE).
