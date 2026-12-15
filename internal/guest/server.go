@@ -39,6 +39,8 @@ type Server struct {
 	// frameCmd builds the command that prints one JPEG of the screen (tests replace it).
 	frameCmd    func(quality int) []string
 	screenCount int32 // open screen streams
+	// xdotool is the input tool (tests replace it); empty means "xdotool".
+	xdotool string
 }
 
 // NewServer returns a Server working in workdir on the given X display.
@@ -58,12 +60,13 @@ func NewServer(log *slog.Logger, workdir, display string) *Server {
 	mux.HandleFunc("POST /v1/browser", s.browser)
 	mux.HandleFunc("POST /v1/pty", s.pty)
 	mux.HandleFunc("POST /v1/screen", s.screen)
+	mux.HandleFunc("POST /v1/input", s.input)
 	s.handler = http.MaxBytesHandler(mux, 1<<20)
 	return s
 }
 
 // NewBrowserServer is the server of the browser service: only the browser,
-// screenshot and screen endpoints (no exec, files or terminal), on a display
+// screenshot, screen and input endpoints (no exec, files or terminal), on a display
 // that needs the given X authority file.
 func NewBrowserServer(log *slog.Logger, display, xauthority string) *Server {
 	s := NewServer(log, "/home/browser", display)
@@ -73,6 +76,7 @@ func NewBrowserServer(log *slog.Logger, display, xauthority string) *Server {
 	mux.HandleFunc("POST /v1/screenshot", s.screenshot)
 	mux.HandleFunc("POST /v1/browser", s.browser)
 	mux.HandleFunc("POST /v1/screen", s.screen)
+	mux.HandleFunc("POST /v1/input", s.input)
 	s.handler = http.MaxBytesHandler(mux, 1<<20)
 	return s
 }

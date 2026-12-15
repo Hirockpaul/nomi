@@ -384,6 +384,22 @@ func (m *Manager) ListFiles(ctx context.Context, name string, req guest.FileList
 	return
 }
 
+// CheckRunning returns an error unless name is a valid, running computer.
+func (m *Manager) CheckRunning(ctx context.Context, name string) error {
+	return m.requireRunning(ctx, name)
+}
+
+// Input applies a person's keyboard and mouse events to the computer's display
+// (take-over mode). The caller is responsible for having checked that a
+// take-over is active. Events are validated here and again in the guest.
+func (m *Manager) Input(ctx context.Context, name string, req guest.InputRequest) (r guest.InputResponse, err error) {
+	if err := guest.ValidateInput(req); err != nil {
+		return r, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	err = m.guestCall(ctx, name, "input", req, &r)
+	return
+}
+
 func (m *Manager) Browser(ctx context.Context, name string, req guest.BrowserRequest) (r guest.BrowserResponse, err error) {
 	err = m.guestCall(ctx, name, "browser", req, &r)
 	return

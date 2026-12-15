@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/Hirockpaul/nomi/internal/agent"
@@ -23,6 +24,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/metrics"
 	"github.com/Hirockpaul/nomi/internal/policy"
 	"github.com/Hirockpaul/nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/takeover"
 	"github.com/Hirockpaul/nomi/internal/version"
 )
 
@@ -54,6 +56,8 @@ type Server struct {
 	screens screenCounter
 	mon     monitorCache
 	group   string
+	// takeLocks serialise a person's input with ending their take-over, per computer.
+	takeLocks sync.Map
 }
 
 // Deps are the daemon services the agent API needs.
@@ -70,6 +74,8 @@ type Deps struct {
 	Auth *auth.Service
 	// Backup runs backups (nil disables the backup routes).
 	Backup *backup.Service
+	// Takeover tracks computers a person has taken control of (nil disables take-over).
+	Takeover *takeover.Registry
 }
 
 // Info describes how the daemon is configured (shown on the monitoring page).

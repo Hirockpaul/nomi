@@ -3,7 +3,7 @@
 FROM debian:bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      xvfb chromium imagemagick ca-certificates fonts-liberation \
+      xvfb chromium imagemagick xdotool ca-certificates fonts-liberation \
       procps git curl python3 libnss3-tools e2fsprogs \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 -s /bin/bash agent \

@@ -419,12 +419,12 @@ func (r *Runtime) dialGuest(ctx context.Context, name string) (net.Conn, error) 
 }
 
 // dialFor connects to the guest service that handles a request. Browser,
-// screenshot and screen requests go to the browser service when the computer
+// screenshot, screen and input requests go to the browser service when the computer
 // has one (its own user, host-only); older guest images have none, and the
 // guest agent answers on the control port as before.
 func (r *Runtime) dialFor(ctx context.Context, name, what string) (net.Conn, error) {
 	switch what {
-	case "browser", "screenshot", "screen":
+	case "browser", "screenshot", "screen", "input":
 		if c, err := r.dialPort(ctx, name, guest.VsockBrowserPort); err == nil {
 			return c, nil
 		}
