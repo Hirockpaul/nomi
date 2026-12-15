@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/Hirockpaul/nomi/internal/hosttool"
 )
 
 // Level is the outcome of a check.
@@ -35,6 +37,7 @@ func Run(dataDir, runtimeName string) []Result {
 		checkDocker(runtimeName != "firecracker"),
 		checkKVM(),
 		checkFirecracker(dataDir, runtimeName == "firecracker"),
+		checkMke2fs(runtimeName == "firecracker"),
 		checkDisk(dataDir),
 	}
 }
@@ -63,6 +66,24 @@ func checkFirecracker(dataDir string, required bool) Result {
 		return r
 	}
 	r.Level, r.Detail = OK, strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+	return r
+}
+
+// checkMke2fs: Firecracker creates each computer's disks with mke2fs (e2fsprogs).
+// It is only a failure when Firecracker is the runtime in use. It looks in the
+// sbin directories too, as the daemon does.
+func checkMke2fs(required bool) Result {
+	r := Result{Name: "mke2fs"}
+	p, err := hosttool.Find("mke2fs")
+	if err != nil {
+		r.Level, r.Detail = Warn, "not found"
+		r.Hint = "install e2fsprogs (Debian/Ubuntu: sudo apt install e2fsprogs); the Firecracker runtime needs it to create computer disks"
+		if required {
+			r.Level = Fail
+		}
+		return r
+	}
+	r.Level, r.Detail = OK, p
 	return r
 }
 

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/Hirockpaul/nomi/internal/hosttool"
 )
 
 // Preflight checks that a computer could be started: the VMM binary, the guest
@@ -27,7 +29,7 @@ func Preflight(c Config) error {
 		return fmt.Errorf("cannot open /dev/kvm: %w\n  fix: sudo usermod -aG kvm $USER   (then log out and back in; on WSL run `wsl --shutdown` from Windows)", err)
 	}
 	f.Close()
-	if _, err := exec.LookPath("mke2fs"); err != nil {
+	if _, err := hosttool.Find("mke2fs"); err != nil {
 		return fmt.Errorf("mke2fs not found: install e2fsprogs (needed to create computer disks)")
 	}
 	return nil
