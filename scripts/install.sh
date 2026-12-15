@@ -55,6 +55,9 @@ bad()  { echo "${R}[FAIL]${N} $*"; FAILS=$((FAILS+1)); }
 step() { echo; echo "${B}== $*${N}"; }
 
 export PATH="$HOME/.local/go/bin:$PATH"
+# mke2fs (e2fsprogs) lives in /usr/sbin on Debian and Ubuntu, which a normal user's PATH lacks.
+# Searched last, so anything already on PATH wins. nomid looks there too.
+export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 NOMI_ARGS=()
 FC_BUNDLED=0
 [ -n "$DATA_DIR" ] && NOMI_ARGS=(--data-dir "$DATA_DIR")
@@ -105,7 +108,7 @@ elif command -v go >/dev/null 2>&1; then
     ok "go $GO_HAVE (go.mod wants $GO_NEED; GOTOOLCHAIN=$GO_TC will download it during the build, which needs network access)"
   fi
 else
-  bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), or run this again with --release to use prebuilt binaries instead."
+  bad "Go is not installed. Install Go from https://go.dev/dl/ (any recent version; the exact toolchain is fetched automatically), or run this again with --release to use prebuilt binaries instead (to check that path without changing anything: scripts/install.sh --check --release)."
 fi
 
 FREE_KB=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')
@@ -172,6 +175,13 @@ if [ "$MODE" = release ]; then
   HAVE=$(sha256sum "$WORK/$TAR" | awk '{print $1}')
   [ -n "$WANT" ] && [ "$WANT" = "$HAVE" ] || die "checksum mismatch for $TAR (wanted '$WANT', got '$HAVE'). Not installing."
   ok "checksum matches (this catches corruption; it is not a separate signature)"
+  if [ "$WANT_FC" = 1 ]; then
+    # Releases published before the Firecracker bundle existed (v0.1.0) do not list it. Say so now,
+    # before anything is installed, instead of failing on a 404 halfway through.
+    FCNAME="nomi-firecracker_${REL#v}_linux_amd64.tar.gz"
+    awk -v f="$FCNAME" '$2==f || $2=="*"f {found=1} END{exit !found}' "$WORK/SHA256SUMS" \
+      || die "release $REL has no Firecracker bundle ($FCNAME is not in its SHA256SUMS), so a microVM install from it is not possible. Nothing was installed. Options: (1) build from source: run this script without --release (needs Go and Docker), (2) use a newer release that has the bundle, if there is one: --release vX.Y.Z, (3) --runtime docker, which pulls the guest image and needs that image to be public."
+  fi
   tar -xzf "$WORK/$TAR" -C "$WORK" nomi nomid || die "could not unpack $TAR"
   mkdir -p "$PREFIX"
   for b in nomi nomid; do install -m 0755 "$WORK/$b" "$PREFIX/$b.new" && mv -f "$PREFIX/$b.new" "$PREFIX/$b"; done

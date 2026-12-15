@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Hirockpaul/nomi/internal/hosttool"
 	"io"
 	"os"
 	"os/exec"
@@ -110,8 +111,14 @@ func allocatedBytes(path string) int64 {
 	return st.Blocks * 512
 }
 
+// runCmd runs a host tool, finding it on PATH or in the sbin directories (mke2fs
+// is in /usr/sbin on Debian, which a normal user's PATH does not include).
 func runCmd(ctx context.Context, name string, args ...string) error {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	path, err := hosttool.Find(name)
+	if err != nil {
+		return fmt.Errorf("%s not found: install e2fsprogs (needed to create computer disks)", name)
+	}
+	out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

@@ -19,8 +19,12 @@ scripts/install.sh --smoke     # install, then prove it works with a throwaway c
 Needs Linux or WSL2 and Docker, plus Go unless you use a release:
 
 ```bash
+scripts/install.sh --check --release   # look only, for a machine without Go
 scripts/install.sh --release     # no Go: prebuilt binaries + guest image of the latest release
 ```
+
+Plain `--check` (without `--release`) checks for a source build and reports Go as missing if
+it is not installed.
 
 Options (see `scripts/install.sh --help`):
 
