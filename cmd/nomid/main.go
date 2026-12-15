@@ -35,6 +35,7 @@ import (
 	"github.com/Hirockpaul/nomi/internal/runtime/docker"
 	fcrt "github.com/Hirockpaul/nomi/internal/runtime/firecracker"
 	"github.com/Hirockpaul/nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/takeover"
 	"github.com/Hirockpaul/nomi/internal/version"
 )
 
@@ -149,6 +150,26 @@ func run() error {
 		Approvals:       approval.NewManager(),
 		ApprovalTimeout: time.Duration(cfg.ApprovalTimeoutSec) * time.Second,
 	}
+	// Take-over: while a person drives a computer's display the agent is paused.
+	tk := takeover.New()
+	tk.OnEnd = func(sum takeover.Summary) {
+		if _, err := al.Append(audit.Event{Actor: "admin", Agent: sum.Agent, Action: "takeover", Result: "ended", Detail: sum.String()}); err != nil {
+			log.Error("could not record the end of a take-over", "agent", sum.Agent, "err", err)
+		}
+	}
+	g.Takeover = tk
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				tk.Expire()
+			}
+		}
+	}()
 	// Background sampling of host and per-computer resource use for the monitoring page.
 	col := metrics.New(cfg.DataDir, rt.Stats)
 	go col.Run(ctx)
@@ -170,7 +191,7 @@ func run() error {
 	}
 
 	srv := api.New(cfg.Socket, log, mgr, api.Deps{Backup: bk, Auth: authSvc, Guard: g, Audit: al, Approvals: g.Approvals, Secrets: secretStore, Policies: pols,
-		Metrics: col, Info: api.Info{Runtime: cfg.Runtime, Egress: cfg.Egress}})
+		Metrics: col, Takeover: tk, Info: api.Info{Runtime: cfg.Runtime, Egress: cfg.Egress}})
 	srv.SetSocketGroup(cfg.SocketGroup)
 	if cfg.DashboardPort != 0 {
 		if err := startDashboard(ctx, log, cfg, srv, authSvc); err != nil {

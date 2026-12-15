@@ -131,6 +131,7 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 		{"POST", "/api/v1/agents/a/start"}, {"POST", "/api/v1/agents/a/screenshot"}, {"GET", "/api/v1/agents/a/screen?fps=5&quality=55"},
 		{"GET", "/api/v1/audit?agent=a&limit=50"}, {"GET", "/api/v1/monitor?window=3600"}, {"GET", "/api/v1/approvals"},
 		{"POST", "/api/v1/approvals/deadbeef/approve"}, {"POST", "/api/v1/approvals/deadbeef/deny"},
+		{"GET", "/api/v1/agents/a/takeover"}, {"POST", "/api/v1/agents/a/takeover"}, {"POST", "/api/v1/agents/a/input"},
 	}
 	for _, c := range ok {
 		if rec := do(h, req{method: c.m, path: c.p, origin: "http://127.0.0.1:7878", cookie: true}); rec.Code != 200 {
@@ -143,7 +144,8 @@ func TestOnlyAllowlistedRoutesReachTheAPI(t *testing.T) {
 		{"DELETE", "/api/v1/agents/a/checkpoints/x"}, {"PUT", "/api/v1/agents/a/policy"}, {"GET", "/api/v1/agents/a/policy"},
 		{"DELETE", "/api/v1/agents/a"}, {"POST", "/api/v1/agents"}, {"GET", "/api/v1/audit/verify"},
 		{"GET", "/ws/v1/agents/a/terminal"}, {"POST", "/api/v1/agents/a/screen"}, {"GET", "/api/v1/agents/a/screen/input"},
-		{"GET", "/api/v1/agents/a/screen/../exec"},
+		{"GET", "/api/v1/agents/a/screen/../exec"}, {"GET", "/api/v1/agents/a/input"}, {"PUT", "/api/v1/agents/a/takeover"},
+		{"DELETE", "/api/v1/agents/a/takeover"}, {"POST", "/api/v1/agents/a/takeover/input"}, {"POST", "/api/v1/agents/a/input/exec"},
 		{"POST", "/api/v1/approvals/not-hex!/approve"}, {"GET", "/api/v1/agents/../audit"}, {"GET", "/api/v1/agents/A"},
 		{"POST", "/api/v1/agents/a/start/../exec"}, {"GET", "/api/v1/unknown"},
 	}

@@ -57,7 +57,7 @@ type route struct {
 }
 
 // allowed is everything the dashboard may do. Deliberately absent: exec,
-// files, browser, rollback, checkpoint creation/deletion, policy, agent
+// files, the agent's browser tools, rollback, checkpoint creation/deletion, policy, agent
 // create/delete.
 var allowed = []route{
 	{"GET", regexp.MustCompile(`^/api/v1/status$`)},
@@ -66,6 +66,10 @@ var allowed = []route{
 	{"GET", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/checkpoints$`)},
 	{"POST", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/(start|stop|restart|screenshot)$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/screen$`)}, // live view, read-only
+	// take-over: a person drives the display (the agent is paused meanwhile). Input
+	// reaches only the keyboard and mouse of the display, never a shell or files.
+	{"GET", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/takeover$`)},
+	{"POST", regexp.MustCompile(`^/api/v1/agents/[a-z][a-z0-9-]{0,31}/(takeover|input)$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/audit$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/monitor$`)},
 	{"GET", regexp.MustCompile(`^/api/v1/approvals$`)},

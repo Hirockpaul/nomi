@@ -109,6 +109,9 @@ func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/approvals/{id}/deny", s.admin(s.decideApproval(false)))
 	mux.HandleFunc("GET /ws/v1/agents/{name}/terminal", s.admin(s.terminal))
 	mux.HandleFunc("GET /api/v1/agents/{name}/screen", s.admin(s.screen))
+	mux.HandleFunc("GET /api/v1/agents/{name}/takeover", s.admin(s.takeoverStatus))
+	mux.HandleFunc("POST /api/v1/agents/{name}/takeover", s.admin(s.takeoverSet))
+	mux.HandleFunc("POST /api/v1/agents/{name}/input", s.admin(s.input))
 	mux.HandleFunc("POST /api/v1/agents/{name}/tokens", s.admin(s.createToken))
 	mux.HandleFunc("GET /api/v1/agents/{name}/tokens", s.admin(s.listTokens))
 	mux.HandleFunc("DELETE /api/v1/tokens/{id}", s.admin(s.revokeToken))
@@ -171,6 +174,7 @@ func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
 	purge := r.URL.Query().Get("purge") == "true"
 	name := r.PathValue("name")
+	s.endTakeover(name, "stopped")
 	err := s.agents.Delete(r.Context(), name, purge)
 	if err == nil && s.deps.Auth != nil {
 		_ = s.deps.Auth.RevokeAgent(name) // a deleted computer's credentials must not outlive it
@@ -180,6 +184,7 @@ func (s *Server) deleteAgent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) lifecycle(f func(ctx context.Context, name string) (agent.Agent, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		s.endTakeover(r.PathValue("name"), "stopped") // a person at the keyboard must not outlive a restart
 		a, err := f(r.Context(), r.PathValue("name"))
 		respond(w, http.StatusOK, a, err)
 	}

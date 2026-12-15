@@ -1,3 +1,5 @@
+import type { InputEvent } from "./control";
+
 export type AgentState = "created" | "running" | "stopped";
 
 export interface Agent {
@@ -26,6 +28,14 @@ export interface AuditEvent {
   result: string;
   detail?: string;
   approval?: string;
+}
+
+/** State of a person's take-over of a computer (the agent is paused while active). */
+export interface Takeover {
+  active: boolean;
+  since?: string;
+  idle_seconds_left?: number;
+  limit_seconds_left?: number;
 }
 
 export interface Pending {
@@ -74,10 +84,15 @@ export async function signOut(): Promise<void> {
   }
 }
 
-async function request(method: string, path: string): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, keepalive = false): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(path, { method, credentials: "same-origin" });
+    res = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      keepalive,
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+    });
   } catch {
     throw new ApiError(0, "Cannot reach the Nomi daemon");
   }
@@ -93,7 +108,8 @@ async function request(method: string, path: string): Promise<Response> {
   return res;
 }
 
-const json = async <T,>(method: string, path: string) => (await request(method, path)).json() as Promise<T>;
+const json = async <T,>(method: string, path: string, body?: unknown, keepalive = false) =>
+  (await request(method, path, body, keepalive)).json() as Promise<T>;
 const enc = encodeURIComponent;
 
 /** URL of the live (MJPEG) view of a computer; an <img> can show it directly. */
@@ -107,6 +123,11 @@ export const api = {
   checkpoints: (n: string) => json<Checkpoint[]>("GET", `/api/v1/agents/${enc(n)}/checkpoints`),
   lifecycle: (n: string, a: "start" | "stop" | "restart") => json<Agent>("POST", `/api/v1/agents/${enc(n)}/${a}`),
   screenshot: async (n: string) => URL.createObjectURL(await (await request("POST", `/api/v1/agents/${enc(n)}/screenshot`)).blob()),
+  takeoverStatus: (n: string) => json<Takeover>("GET", `/api/v1/agents/${enc(n)}/takeover`),
+  /** keepalive lets the release still go out while the page is closing. */
+  takeover: (n: string, active: boolean, keepalive = false) =>
+    json<Takeover>("POST", `/api/v1/agents/${enc(n)}/takeover`, { active }, keepalive),
+  input: (n: string, events: InputEvent[]) => json<{ done: number }>("POST", `/api/v1/agents/${enc(n)}/input`, { events }),
   audit: (agent: string | null, limit: number) =>
     json<AuditEvent[]>("GET", `/api/v1/audit?limit=${limit}${agent ? `&agent=${enc(agent)}` : ""}`),
   approvals: () => json<Pending[]>("GET", "/api/v1/approvals"),

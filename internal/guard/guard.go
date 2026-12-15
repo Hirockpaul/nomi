@@ -35,6 +35,9 @@ type Guard struct {
 	Approvals *approval.Manager
 	// ApprovalTimeout is how long an approval request waits for a human.
 	ApprovalTimeout time.Duration
+	// Takeover, when set, pauses the agent: while a person has taken control
+	// of a computer, every agent action for it is refused.
+	Takeover interface{ Active(agent string) bool }
 }
 
 func (g *Guard) record(e audit.Event) error {
@@ -74,6 +77,14 @@ func (g *Guard) AuthorizeShown(ctx context.Context, actor Actor, agent, action, 
 		}
 		ev.Result = "allowed"
 		return g.record(ev)
+	}
+	if g.Takeover != nil && g.Takeover.Active(agent) {
+		ev.Result = "denied"
+		ev.Detail = auditArg + " | a person has taken control of this computer"
+		if err := g.record(ev); err != nil {
+			return err
+		}
+		return &DeniedError{"a person has taken control of this computer; the agent is paused until they give it back"}
 	}
 	pol, err := g.Policies.Load(agent)
 	if err != nil {

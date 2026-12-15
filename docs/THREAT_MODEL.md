@@ -110,12 +110,61 @@ separately from the unix socket: loopback-only bind, a 256-bit token exchanged f
 an HttpOnly SameSite=Strict cookie, exact `Host` match (DNS rebinding),
 same-origin `Origin`/`Sec-Fetch-Site` checks (CSRF), a strict CSP, and an
 **allowlist of API routes**: it can view agents, screenshots, audit, approvals and
-checkpoints, start/stop/restart computers, and approve/deny requests. It cannot
-exec, read or write files, drive the browser, roll back, change policy, or
-create/delete agents. Residual risk: anyone holding the token (it is in
+checkpoints, start/stop/restart computers, approve/deny requests, and take over a
+computer's screen (see "Taking over the screen"). It cannot
+exec, read or write files, drive the browser through the agent tools, roll back,
+change policy, or create/delete agents. Residual risk: anyone holding the token (it is in
 `~/.nomi/dashboard-token` and in the link `nomi dashboard` prints) can approve
 pending requests, so treat the link like a password, and do not share screenshots
 of it. Approval decisions are audited as `admin`.
+
+## Taking over the screen
+
+A person can take the mouse and keyboard of a computer's display from the dashboard
+("Take over", then "Give back control"), for things an agent must not do for them: typing a
+password, solving a CAPTCHA, approving a login on a phone. Path: `POST .../takeover`
+`{"active":true}` starts it, `POST .../input` sends events, `POST .../takeover`
+`{"active":false}` ends it. All three are admin-only (an agent gets 403 and the attempt is
+audited), and the dashboard allowlist carries exactly those routes.
+
+- **The agent is paused**: while a take-over is active the guard refuses every agent action,
+  including screenshots, with "a person has taken control of this computer". This is checked in
+  `internal/guard`, outside the guest. Admin actions are unaffected.
+- **Nothing typed is recorded.** The audit log gets `takeover started` and `takeover ended`
+  with the duration, the number of input batches and the number of characters, never the
+  characters. Typed text is also never echoed in an error and never reaches a log line. The
+  daemon applies a person's input one batch at a time under a per-computer lock that "give back
+  control" also takes, so nothing typed lands after the agent has been handed the computer back,
+  and the counts are complete.
+- **Input is validated** (`guest.ValidateInput`): at most 64 events per batch, coordinates
+  0..16383, text at most 512 characters with no control characters, keys from a fixed list with
+  only ctrl/shift/alt as modifiers (no super key), scroll at most 20 steps. The guest runs
+  `xdotool` with fixed argument shapes and no shell.
+- **A take-over ends by itself** after 5 minutes without input or 30 minutes in all, and when
+  the computer is stopped, restarted or deleted. The page also ends it when it is closed.
+
+Limits to know about:
+
+- **Only the agent's tool calls are paused.** A program that is already running inside the
+  computer (a script the agent started, a browser page with its own timers) keeps running and
+  can act while a person types. Take control of a computer that is idle.
+- **A person at the screen can type into anything on the display**, not only the browser: it is
+  the whole display. What they type can change the computer's state, so take a checkpoint first
+  if it matters.
+- **Logins stay in the browser profile afterwards**, so the agent will be signed in as that
+  person once control is back. That is usually the point, but it means the agent can then use the
+  account within its policy. Docker checkpoints leave logins out of the browser archive by
+  default (`checkpoint_browser`); Firecracker snapshots keep them.
+- **Docker computers:** the agent's `exec` can reach the display (same user), so a program the
+  agent starts could read what is on screen or inject input during a take-over. On Firecracker
+  with a current guest image the display belongs to a different user behind a host-only
+  service, so `exec` cannot reach it.
+- The viewer is an MJPEG picture, so the person types onto a picture of the screen: there is a
+  small delay, and it is the person's responsibility to check they are on the right page.
+- There is no command-line take-over; it is dashboard only. Take-over input over the
+  unix socket works for any admin client, but there is no `nomi` command for it.
+- Computers made before this feature need the rebuilt guest image (it adds `xdotool`) and must
+  be recreated (`agent delete`, then `create`; files are kept).
 
 ## Interactive terminal
 

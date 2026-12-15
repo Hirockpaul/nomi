@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -22,10 +23,12 @@ import (
 	"github.com/Hirockpaul/nomi/internal/audit"
 	"github.com/Hirockpaul/nomi/internal/auth"
 	"github.com/Hirockpaul/nomi/internal/guard"
+	"github.com/Hirockpaul/nomi/internal/guest"
 	"github.com/Hirockpaul/nomi/internal/metrics"
 	"github.com/Hirockpaul/nomi/internal/policy"
 	"github.com/Hirockpaul/nomi/internal/runtime"
 	"github.com/Hirockpaul/nomi/internal/secrets"
+	"github.com/Hirockpaul/nomi/internal/takeover"
 )
 
 type fakeRT struct {
@@ -36,6 +39,8 @@ type fakeRT struct {
 	guest      *fakeGuest
 	mu         sync.Mutex
 	streamQ    url.Values
+	inputs     []guest.InputRequest // every input call the guest received
+	inputGate  chan struct{}        // when set, an input call waits for it to be closed
 }
 
 func (f *fakeRT) Stream(_ context.Context, _, _ string, q url.Values) (io.ReadWriteCloser, error) {
@@ -61,7 +66,18 @@ func (f *fakeRT) Inspect(_ context.Context, n string) (runtime.Computer, error) 
 	}
 	return runtime.Computer{Name: n, State: runtime.StateRunning}, nil
 }
-func (f *fakeRT) Call(_ context.Context, _, method string, _ []byte) ([]byte, error) {
+func (f *fakeRT) Call(_ context.Context, _, method string, body []byte) ([]byte, error) {
+	if method == "input" {
+		if f.inputGate != nil {
+			<-f.inputGate
+		}
+		var req guest.InputRequest
+		_ = json.Unmarshal(body, &req)
+		f.mu.Lock()
+		f.inputs = append(f.inputs, req)
+		f.mu.Unlock()
+		return []byte(fmt.Sprintf(`{"done":%d}`, len(req.Events))), nil
+	}
 	if method == "exec" {
 		f.execs++
 	}
@@ -89,6 +105,7 @@ type env struct {
 	al   *audit.Log
 	met  *metrics.Collector
 	auth *auth.Service
+	tk   *takeover.Registry
 }
 
 func newEnv(t *testing.T) *env { return newEnvAuth(t, false) }
@@ -110,6 +127,11 @@ func newEnvAuth(t *testing.T, withAuth bool) *env {
 	mgr.SetSecrets(sec)
 	g := &guard.Guard{Policies: pols, Audit: al, Approvals: approval.NewManager(), ApprovalTimeout: 2 * time.Second}
 	met := metrics.New(dir, nil)
+	tk := takeover.New()
+	tk.OnEnd = func(sum takeover.Summary) {
+		al.Append(audit.Event{Actor: "admin", Agent: sum.Agent, Action: "takeover", Result: "ended", Detail: sum.String()})
+	}
+	g.Takeover = tk
 	var as *auth.Service
 	if withAuth {
 		var err error
@@ -119,8 +141,8 @@ func newEnvAuth(t *testing.T, withAuth bool) *env {
 		as.Time, as.Memory, as.Threads = 1, 8, 1 // light argon2id for tests
 	}
 	srv := api.New("unused", quiet(), mgr, api.Deps{Guard: g, Audit: al, Approvals: g.Approvals, Secrets: sec, Policies: pols,
-		Metrics: met, Info: api.Info{Runtime: "docker", Egress: true}, Auth: as})
-	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al, met: met, auth: as}
+		Metrics: met, Takeover: tk, Info: api.Info{Runtime: "docker", Egress: true}, Auth: as})
+	return &env{h: srv.Handler(), rt: rt, g: g, path: al.Path(), sec: sec, mgr: mgr, al: al, met: met, auth: as, tk: tk}
 }
 
 func (e *env) do(method, path, actor string, body any) *httptest.ResponseRecorder {
