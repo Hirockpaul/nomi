@@ -342,14 +342,18 @@ if [ "$SMOKE" = 1 ] && [ "$START" = 1 ]; then
   else
     cleanup() { "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent delete "$S" --purge >/dev/null 2>&1; }
     trap 'cleanup; rm -rf "${WORK:-}"' EXIT
-    if "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent create "$S" >/dev/null 2>&1 \
-       && "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent start "$S" >/dev/null 2>&1; then
+    echo "       The first computer on a Firecracker install builds its root filesystem from the guest image once;"
+    echo "       that can take several minutes on a slow disk. Later computers start in seconds."
+    SMOKE_ERR=$(mktemp)
+    if "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent create "$S" >/dev/null 2>"$SMOKE_ERR" \
+       && "$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} agent start "$S" >/dev/null 2>>"$SMOKE_ERR"; then
       OUT=$("$NOMI" ${NOMI_ARGS[@]+"${NOMI_ARGS[@]}"} exec "$S" -- echo nomi-works 2>&1)
       if [ "$OUT" = "nomi-works" ]; then ok "created, started and ran a command inside a computer"
       else bad "computer started but exec returned: $OUT"; fi
     else
-      bad "could not create/start a computer. Try: nomi agent create demo && nomi agent start demo, and read the error"
+      bad "could not create/start a computer: $(tr '\n' ' ' < "$SMOKE_ERR" | cut -c1-300). Try: nomi agent create demo && nomi agent start demo, and read the error"
     fi
+    rm -f "$SMOKE_ERR"
     cleanup; trap - EXIT
     ok "throwaway computer removed"
   fi
