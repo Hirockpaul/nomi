@@ -80,7 +80,10 @@ func (c *Client) AsAgent() *Client {
 // New returns a client for the given socket path.
 func New(socket string) *Client {
 	return &Client{creds: &creds{}, http: &http.Client{
-		Timeout: 6 * time.Minute,
+		// Generous: the first computer on a Firecracker install builds its root filesystem from the
+		// guest image, which took longer than 6 minutes on a slow disk (nested Docker, vfs) and made
+		// `nomi agent create` and the installer's smoke test give up while the daemon was still working.
+		Timeout: 30 * time.Minute,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
