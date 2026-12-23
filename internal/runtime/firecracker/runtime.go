@@ -637,6 +637,16 @@ func (r *Runtime) pruneBasesLocked() {
 			}
 		}
 	}
+	// The current base (what latest.ext4 points to) is never pruned, even when no computer uses
+	// it. A release install on a machine without Docker has only the bundle's prebuilt base, and
+	// pruning it when the last computer was deleted left no way to create another one (and on a
+	// Docker machine it made the next computer rebuild the base, which takes minutes).
+	if real, err := filepath.EvalSymlinks(filepath.Join(r.baseDir(), "latest.ext4")); err == nil {
+		keep[real] = true
+		if abs, err := filepath.Abs(real); err == nil {
+			keep[abs] = true
+		}
+	}
 	bases, _ := os.ReadDir(r.baseDir())
 	for _, de := range bases {
 		if de.IsDir() || !strings.HasSuffix(de.Name(), ".ext4") || de.Name() == "latest.ext4" {

@@ -74,7 +74,9 @@ WANT_FC=0
 if [ "$MODE" = release ]; then
   _D="${DATA_DIR:-$HOME/.nomi}"
   if [ "$RUNTIME" = firecracker ] && kvm_usable; then WANT_FC=1
-  elif [ "$RUNTIME" = auto ] && [ ! -f "$_D/config.yaml" ] && kvm_usable; then WANT_FC=1; fi
+  elif [ "$RUNTIME" = auto ] && [ ! -f "$_D/config.yaml" ] && kvm_usable; then WANT_FC=1
+  # Re-running (to upgrade) an existing Firecracker install must not suddenly need Docker either.
+  elif [ "$RUNTIME" = auto ] && [ "$(awk '/^runtime:/{print $2}' "$_D/config.yaml" 2>/dev/null)" = firecracker ] && kvm_usable; then WANT_FC=1; fi
 fi
 
 if command -v docker >/dev/null 2>&1; then

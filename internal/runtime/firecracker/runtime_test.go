@@ -788,6 +788,36 @@ func TestPruneKeepsBasesUsedByComputersOrSnapshotsAndRemovesTheRest(t *testing.T
 	}
 }
 
+// The release bundle ships one prebuilt base and no Docker to rebuild it. Deleting the last
+// computer must not remove it, or no further computer can be created.
+func TestPruneKeepsTheCurrentBaseWhenNoComputerUsesIt(t *testing.T) {
+	rt := newRT(t)
+	dir := rt.baseDir()
+	bundle := filepath.Join(dir, "bundle-1.2.3.ext4")
+	older := filepath.Join(dir, "bundle-1.0.0.ext4")
+	for _, p := range []string{bundle, older} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Remove(filepath.Join(dir, "latest.ext4")) // the test runtime starts with one
+	if err := os.Symlink("bundle-1.2.3.ext4", filepath.Join(dir, "latest.ext4")); err != nil {
+		t.Fatal(err)
+	}
+	rt.baseMu.Lock()
+	rt.pruneBasesLocked()
+	rt.baseMu.Unlock()
+	if _, err := os.Stat(bundle); err != nil {
+		t.Fatal("the base latest.ext4 points to must not be pruned")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "latest.ext4")); err != nil {
+		t.Fatal("latest.ext4 must still resolve")
+	}
+	if _, err := os.Stat(older); err == nil {
+		t.Fatal("an older base that nothing uses is still pruned")
+	}
+}
+
 func TestRestoreReturnsToTheBaseTheSnapshotWasTakenOn(t *testing.T) {
 	rt := newRT(t)
 	ctx := context.Background()
